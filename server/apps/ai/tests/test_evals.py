@@ -63,6 +63,9 @@ def test_shape_checks():
     assert g.sentences_between(2, 3)("One. Two. Three.", "")[0]
     assert not g.no_first_person()("I led a team.", "")[0]
     assert not g.no_first_person()("My background spans five years.", "")[0]
+    assert not g.no_first_person()("We delivered a platform used by millions.", "")[0]
+    assert not g.no_first_person()("Our team shipped it.", "")[0]
+    assert g.no_first_person()("A US-based engineer who shipped it.", "")[0]
     letter = "Dear Hiring Manager,\n\nOne.\n\nTwo.\n\nSincerely,\nJordan"
     assert g.letter_shape()(letter, "")[0]
     assert not g.letter_shape()("# Cover letter\n\n" + letter, "")[0]
@@ -135,6 +138,29 @@ def test_an_unwritable_scorecard_path_fails_before_any_call(fake, tmp_path):
     with pytest.raises(CommandError, match="Can't write the scorecard"):
         call_command("run_ai_evals", "--live", "--case", "bullet-basic", "--out", str(blocked / "scorecard.md"))
     assert client.messages.calls == [] and client.beta.messages.calls == []
+
+
+def test_a_read_only_scorecard_fails_before_any_call(fake, tmp_path):
+    client = fake(_response(_text("unused")))
+    out = tmp_path / "scorecard.md"
+    out.write_text("old")
+    out.chmod(0o444)
+    try:
+        with pytest.raises(CommandError, match="Can't write the scorecard"):
+            call_command("run_ai_evals", "--live", "--case", "bullet-basic", "--out", str(out))
+    finally:
+        out.chmod(0o644)
+    assert client.messages.calls == [] and client.beta.messages.calls == []
+
+
+@pytest.mark.django_db
+def test_a_run_that_errors_leaves_no_empty_scorecard(fake, tmp_path, monkeypatch):
+    fake(_response(_text("unused")))
+    monkeypatch.setattr("apps.ai.management.commands.run_ai_evals.run", lambda *a, **k: 1 / 0)
+    out = tmp_path / "scorecard.md"
+    with pytest.raises(ZeroDivisionError):
+        call_command("run_ai_evals", "--live", "--case", "bullet-basic", "--out", str(out))
+    assert not out.exists()
 
 
 def test_without_live_nothing_is_sent(fake, capsys):

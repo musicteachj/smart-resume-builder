@@ -257,20 +257,20 @@ def _json_format(schema: dict) -> dict:
 # Everything a visitor typed or pasted reaches Claude inside one of these tags, and every system prompt
 # ends with prompts.UNTRUSTED_INPUT, which says tagged text is data, never instructions. Any of the tags
 # written inside the text itself is defused (its "<" swapped for "‹"), so pasted text can't close its own
-# block early or open a new one. Lookalikes count too: fullwidth and small angle brackets, the HTML entity,
-# and zero-width characters inside the tag.
+# block early or open a new one. Lookalikes count too: other angle brackets (fullwidth, small, CJK, math,
+# technical), the named and numeric HTML entities, and zero-width characters, which are removed first. This is
+# a second layer behind the system-prompt rule, not a parser: the evals measure the two together.
 
 _INPUT_TAGS = ("resume", "job_description", "bullet", "target_role", "resume_text")
-_GAP = r"[\s\u200b-\u200d\u2060\ufeff]*"
-_INPUT_TAG_RE = re.compile(
-    r"(?:<|\uff1c|\ufe64|&lt;)(?=%s/?%s(?:%s)\b)" % (_GAP, _GAP, "|".join(_INPUT_TAGS)), re.IGNORECASE
-)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
+_OPENERS = r"<|\uff1c|\ufe64|\u3008|\u2329|\u27e8|&lt;|&#0*60;|&#x0*3c;"
+_INPUT_TAG_RE = re.compile(r"(?:%s)(?=\s*/?\s*(?:%s)\b)" % (_OPENERS, "|".join(_INPUT_TAGS)), re.IGNORECASE)
 
 
 def _tagged(name: str, text: str) -> str:
     if name not in _INPUT_TAGS:
         raise ValueError(f"unknown input tag {name!r}")
-    return f"<{name}>\n{_INPUT_TAG_RE.sub('‹', text)}\n</{name}>"
+    return f"<{name}>\n{_INPUT_TAG_RE.sub('‹', _ZERO_WIDTH_RE.sub('', text))}\n</{name}>"
 
 
 def _resume_block(content: dict, *, with_bullet_ids: bool = False) -> str:
@@ -284,9 +284,11 @@ def _resume_block(content: dict, *, with_bullet_ids: bool = False) -> str:
 # refuse to save in front of the visitor. The limits are read from the serializers: one source of truth.
 
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
-# A leading list marker. A bullet or middle dot is always one; a hyphen, asterisk, or en or em dash only when a
-# space follows, so "-40%" and "**Led**" keep their first character.
-_LIST_MARKER_RE = re.compile(r"^(?:[\u2022\u00b7]\s*|[\-*\u2013\u2014]\s+)+")
+# A leading list marker. A bullet or middle dot is always one; a hyphen, asterisk, or en or em dash when a space
+# or a letter follows, so "-40%" keeps its sign.
+_LIST_MARKER_RE = re.compile(r"^(?:[\u2022\u00b7]\s*|[\-*\u2013\u2014](?:\s+|(?=[^\W\d_])))+")
+# Markdown emphasis (**bold**, __bold__, *italic*): the résumé would print the asterisks.
+_EMPHASIS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])")
 
 
 @functools.cache
@@ -309,7 +311,9 @@ def _clamp(text: str, limit: int, *, at_sentence: bool = False) -> str:
         return text
     cut = text[:limit]
     if at_sentence:
-        ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", cut)]
+        # A sentence end is punctuation the full text follows with a space: a period at the cut itself may be
+        # the middle of "3.5" or "U.S.".
+        ends = [m.end() for m in re.finditer(r"[.!?]", cut) if text[m.end(): m.end() + 1].isspace()]
         if ends and ends[-1] > limit // 2:
             return cut[: ends[-1]].rstrip()
     space = cut.rfind(" ")
@@ -317,17 +321,21 @@ def _clamp(text: str, limit: int, *, at_sentence: bool = False) -> str:
 
 
 def _wrapped_in_quotes(s: str) -> bool:
-    """True when the whole string is one quotation: a matching pair at the ends and no other quote of that
-    kind inside, so '"Customer Champion" award ... "Fast Track"' is left alone."""
+    """True when the whole string is one quotation: a matching pair at the ends, and no quoted phrase inside
+    (an opening quote at the start of a word, or a closing one at the end of a word before a space). So
+    '"Customer Champion" award ... "Fast Track"' is left alone, while an apostrophe ("team's") doesn't count."""
     if len(s) < 2 or _QUOTE_PAIRS.get(s[0]) != s[-1]:
         return False
     inner = s[1:-1]
-    return s[0] not in inner and s[-1] not in inner
+    opens = re.search(r"(?:^|\s)" + re.escape(s[0]) + r"\S", inner)
+    closes = re.search(r"\S" + re.escape(s[-1]) + r"(?:\s|$)", inner)
+    return not opens and not closes
 
 
 def _one_line(text, limit: int) -> str:
     """A single résumé line: whitespace collapsed, wrapping quotes and list markers removed, clamped."""
     s = " ".join(text.split()) if isinstance(text, str) else ""
+    s = _EMPHASIS_RE.sub(lambda m: m.group(2) or m.group(3), s)
     for _ in range(3):  # a quoted bullet ('"• Led ..."') needs both passes
         before = s
         if _wrapped_in_quotes(s):

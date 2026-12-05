@@ -49,19 +49,27 @@ class Command(BaseCommand):
             self.stdout.write(f"\n{len(cases)} cases. Add --live to run them ({len(cases) * repeat} paid calls).")
             return
 
-        path = None
+        path, created = None, False
         if out != "-":
-            # Check before the paid calls, not after (in the Docker image the default path isn't writable).
+            # Check before the paid calls, not after (in the Docker image the default path isn't writable). Opening
+            # for append is a real write check; touch() passes on a read-only file its owner can utime.
             from pathlib import Path
 
             path = Path(out)
+            created = not path.exists()
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
+                with path.open("a"):
+                    pass
             except OSError as exc:
                 raise CommandError(f"Can't write the scorecard to {path}: {exc}. Pass --out somewhere writable, or -.")
 
-        results = run(cases, repeat)
+        try:
+            results = run(cases, repeat)
+        except BaseException:
+            if created:
+                path.unlink(missing_ok=True)  # don't leave the empty file the check made
+            raise
         for r in results:
             status = "pass" if r.passed else ("error" if r.error else "FAIL")
             style = self.style.SUCCESS if r.passed else self.style.ERROR

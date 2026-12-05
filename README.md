@@ -104,7 +104,7 @@ IP, and a spend limit on the Anthropic workspace itself. Setting the budget to 0
 **Untrusted input and output.** Résumés and job descriptions come from anywhere (a pasted posting, a PDF with white
 text), so the visitor's material reaches Claude only inside tags (`<resume>`, `<job_description>`, ...) that every
 system prompt calls data, never instructions, and tags written inside the material are defused (lookalike
-brackets and the HTML entity included). The tags are a second layer, not a guarantee: the evals below measure them. Every answer is
+brackets, HTML entities, and zero-width characters included). The tags are a second layer, not a guarantee: the evals below measure them. Every answer is
 checked before the client sees it: tailoring suggestions must point at real bullets (their "current" text is the
 real bullet, not the model's copy), and every rewrite, keyword, and letter must fit the limits the résumé editor
 enforces.

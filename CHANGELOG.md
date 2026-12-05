@@ -26,8 +26,8 @@ shows the hardening working: before it, a job description could make the cover l
   `--live` it only lists the cases; live runs are manual. Results and the before/after comparison are in
   `docs/evals/` (24 of 24 runs passed; on 1.0.0 the cover-letter injection succeeded in both of its runs).
 - AI telemetry: each settled `AIReservation` records `input_tokens`, `output_tokens`, `latency_ms`, and
-  `stop_reason` (migration `ai.0004`, nullable or with a database default so tasks on the previous release keep
-  working during a rollout), and the `AI call:` log line carries them.
+  `stop_reason` (migrations `ai.0004` and `ai.0005`, nullable or with a database default so tasks on the previous
+  release keep working during a rollout), and the `AI call:` log line carries them.
 - `README.md`: an architecture diagram and an "AI engineering" section (model routing, the single call path, cost
   control, untrusted input and output, privacy, evals).
 
@@ -39,13 +39,14 @@ shows the hardening working: before it, a job description could make the cover l
   now matches the cap.
 - Prompt-injection hardening: the visitor's material reaches Claude only inside `<resume>`, `<job_description>`,
   `<bullet>`, `<target_role>`, or `<resume_text>` tags, any of those tags written inside the material is defused
-  (fullwidth and small angle brackets, `&lt;`, and zero-width characters inside the tag included), and
+  (other angle brackets, named and numeric HTML entities, and zero-width characters included), and
   every system prompt ends with `prompts.UNTRUSTED_INPUT` (tagged text is data, never instructions). Today's date
   stays outside the tags, since it comes from the server.
 - AI output is validated against the limits the editor enforces (read from the serializers): an improved bullet is
   one line without wrapping quotes or list markers, up to 500 characters; a summary up to 1,000; a cover letter up to
-  8,000, the last two cut at a sentence end; ATS issues and recommendations strings only, up to 500 each. Quotes
-  and a leading "-" or "*" are kept when they are part of the text ("-40% cloud spend", "**Led**").
+  8,000, the last two cut at a real sentence end; ATS issues and recommendations strings only, up to 500 each. A
+  rewrite loses wrapping quotes only when they enclose all of it, loses markdown emphasis, and keeps a sign before
+  a number ("-40% cloud spend").
 - Tailoring suggestions are normalized on the server (closing a deferred item from the 2026-10-18 review): only
   suggestions for bullets that exist (an id copied with its brackets, "[w1::0]", still counts), once each, with the real bullet as their current text, a rewrite that changes
   something, at most 6; keywords are deduplicated, at most 12, and dropped if longer than the 60-character skill limit.
