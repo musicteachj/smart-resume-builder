@@ -171,8 +171,8 @@ def test_it_serves_one_host_in_demo_mode_with_migrations_run_by_the_setup_task()
     assert web["AI_PACING_MULTIPLIER"] == "3"
     assert web["AI_DAILY_FLOOR_USD"] == "0.50"
     assert web["AI_VISITOR_BUDGET_USD"] == "0.15"
-    assert web["DEMO_STARTS_PER_HOUR"] == "15"
-    assert web["DEMO_STARTS_PER_DAY"] == "50"
+    assert web["DEMO_STARTS_PER_HOUR"] == "5"
+    assert web["DEMO_STARTS_PER_DAY"] == "10"
 
 
 def test_the_monthly_budget_is_a_parameter_not_a_plain_value() -> None:

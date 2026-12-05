@@ -59,6 +59,7 @@ Portfolio project deployed to AWS at `resumeiq.jameslittlefield.net` (after the 
 | `docker compose up -d` | local Postgres (user/pass/db: resume_user/resume_pass/resume_builder) |
 | `server/.venv/bin/python server/manage.py migrate` | migrations |
 | `server/.venv/bin/python server/manage.py set_admin <email>` | grant admin (unlimited AI); `--revoke` removes it |
+| `server/.venv/bin/python server/manage.py run_ai_evals [--live]` | list (or, with `--live`, run and score) the AI eval cases; live runs cost money, writes `docs/evals/scorecard.md` |
 | `server/.venv/bin/python server/manage.py cleanup_demo` | delete expired demo guests and prune the AI ledger (hourly in prod) |
 | `docker compose --profile prod run --rm app python manage.py migrate --noinput`, then `up --build app` | production-like local run; the prod profile sets `RUN_MIGRATIONS=0`, so migrate first |
 | `npm run screenshots` (in `client/`) | regenerate the landing screenshots of the sample resume |
@@ -138,8 +139,10 @@ account deletion, Privacy/Terms, password reset, the atomic AI quota, fail-close
 off in prod, the accessibility audit, and automated WebKit coverage. Still open:
 
 - Auth errors allow email enumeration ("email already exists"); acceptable for now, revisit if needed.
-- Deferred from the 2026-10-18 pre-deploy review: email verification, a per-user résumé cap, server-side
-  normalization of tailor suggestions.
+- Deferred from the 2026-10-18 pre-deploy review: email verification, a per-user résumé cap (tailor suggestions are
+  normalized on the server since `1.1.0`).
+- From the 2026-12-05 review: a per-IP dollar cap in the AI ledger (today one IP is held to `DEMO_STARTS_PER_DAY`
+  guests), and `portfolio-infra` alarms on target 5xx, latency, and the "Anthropic spend limit reached" log line.
 - James's manual pass: `docs/qa/2026-11-prelaunch-checklist.md` (real Safari print/file picker/trackpad drag,
   VoiceOver, 200% zoom).
 - **Deploy checklist**: moved to `docs/DEPLOYMENT.md` (the environment, one-off migrate and hourly cleanup tasks,
@@ -153,6 +156,11 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
   The production CSP (`config/middleware.py`) is a second layer, not a substitute.
 - **Every Anthropic call goes through `service._call` and the ledger** (`apps/ai/ledger.py`); never call the SDK
   directly, or the dollar budget and the per-visitor cap stop being true.
+- **Visitor text reaches Claude only through `service._tagged`**, and every system prompt ends with
+  `prompts.UNTRUSTED_INPUT`; every AI answer goes through the output checks in `service.py` (`_one_line`, `_clamp`,
+  `_normalize_tailor`, `_normalize_parsed`) before a view returns it. A new AI feature does both, and gets eval cases.
+- **`RequestBodyLimitMiddleware` stays in the stack** (1 MiB): DRF reads JSON from the raw stream, so it is the only
+  body-size limit the API has.
 - **New account endpoints use `ClosedInDemoModeMixin`** (`apps/demo/closed.py`), so they answer 404 in demo mode.
 - **The CSP allows only `challenges.cloudflare.com` beyond self and Google Fonts** (Turnstile); don't widen it.
 - **Cloudflare Turnstile test keys are refused in production** unless every `ALLOWED_HOSTS` entry is `localhost` or
@@ -239,6 +247,10 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
   shared Postgres 17 (role `resumeiq`), SSM Parameter Store secrets, hourly cleanup via EventBridge Scheduler, host
   `resumeiq.jameslittlefield.net`. No RDS, no Fargate. Values in `docs/DEPLOYMENT.md`; run `check --deploy`.
   Deploy files in `deploy/` (ECS JSON, `deploy.sh`, `smoke.sh`); the `deploy` job in `ci.yml` runs them on `main` after approval.
+- ✅ Security and AI-quality pass (`1.1.0`): request body cap, tagged AI input + `UNTRUSTED_INPUT` rule, AI output
+  validation and server-side tailor normalization, reservation telemetry (tokens, latency, stop reason), the
+  `run_ai_evals` suite with prompt-injection cases (`docs/evals/`), Permissions-Policy, one-year HSTS, demo starts 5/h
+  and 10/day per IP in production, README architecture and AI engineering sections.
 - ⬜ Phase 11 Google OAuth · 12 stretch
 
 Client notes: regenerate the API client with `npm run gen:api` after any backend API change (writes

@@ -43,8 +43,12 @@ Plain environment variables:
 | `AI_PACING_MULTIPLIER` | `3` |
 | `AI_DAILY_FLOOR_USD` | `0.50` |
 | `AI_VISITOR_BUDGET_USD` | `0.15` |
-| `DEMO_STARTS_PER_HOUR` | `15` |
-| `DEMO_STARTS_PER_DAY` | `50` |
+| `DEMO_STARTS_PER_HOUR` | `5` |
+| `DEMO_STARTS_PER_DAY` | `10` |
+
+Demo starts are counted per IP. Each guest can spend up to `AI_VISITOR_BUDGET_USD`, so one IP can spend at most
+`DEMO_STARTS_PER_DAY` x $0.15 = $1.50 of AI a day, close to a whole day's allowance (about $1 at a $10 budget).
+Lower it if one network keeps using up the day; raise it if a shared office network runs out of starts.
 
 Leave `DEBUG`, `DJANGO_ADMIN_ENABLED`, and `SECURE_SSL_REDIRECT` unset. Proxy trust is `NUM_PROXIES = 1` in
 `settings.py`, with no environment variable.

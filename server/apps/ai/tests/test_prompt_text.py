@@ -71,21 +71,25 @@ def _freeze_today(monkeypatch, year, month, day):
     monkeypatch.setattr(service.timezone, "now", lambda: datetime(year, month, day, 15, 0, tzinfo=dt_timezone.utc))
 
 
-def test_prompt_starts_with_todays_date(monkeypatch):
+def test_prompt_starts_with_todays_date_outside_the_resume_tag(monkeypatch):
     # Without it the model guesses the current year, and "years of experience" comes out wrong
-    # for any role that runs to the present.
+    # for any role that runs to the present. It comes from the server, so it sits outside the
+    # <resume> tag, which holds only what the visitor wrote.
     _freeze_today(monkeypatch, 2026, 11, 18)
-    text = service._content_to_text(CONTENT)
-    assert text.splitlines()[0] == "Today's date: November 18, 2026"
+    lines = service._resume_block(CONTENT).splitlines()
+    assert lines[0] == "Today's date: November 18, 2026"
+    assert lines[2] == "<resume>"
+    assert lines[-1] == "</resume>"
 
 
 def test_todays_date_survives_the_length_cap(monkeypatch, settings):
     _freeze_today(monkeypatch, 2026, 1, 5)
     settings.AI_MAX_PROMPT_CHARS = 200
     content = {**CONTENT, "summary": "x" * 5000}
-    text = service._content_to_text(content)
-    assert len(text) == 200
-    assert text.startswith("Today's date: January 5, 2026")
+    assert len(service._content_to_text(content)) == 200
+    block = service._resume_block(content)
+    assert block.startswith("Today's date: January 5, 2026")
+    assert block.endswith("</resume>")
 
 
 def test_summary_and_cover_letter_count_years_from_todays_date():

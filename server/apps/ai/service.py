@@ -17,6 +17,7 @@ import functools
 import json
 import logging
 import re
+import time
 import uuid
 
 from django.conf import settings
@@ -135,11 +136,28 @@ def _classify(exc: Exception) -> tuple[type[AIServiceError], bool]:
     return AIUnavailableError, status in (401, 403, 529)
 
 
-def _settle(reservation, actual_micros: int, how: str) -> None:
+def _token_counts(resp) -> tuple[int | None, int | None]:
+    """Input (cache reads and writes included) and output tokens, summed over every attempt of a
+    fallback call. None when the usage can't be read."""
+    usage = getattr(resp, "usage", None)
+    items = getattr(usage, "iterations", None) or [usage]
+    try:
+        input_tokens = sum(
+            (i.input_tokens or 0)
+            + (getattr(i, "cache_read_input_tokens", 0) or 0)
+            + (getattr(i, "cache_creation_input_tokens", 0) or 0)
+            for i in items
+        )
+        return int(input_tokens), int(sum(i.output_tokens or 0 for i in items))
+    except (AttributeError, TypeError, ValueError):
+        return None, None
+
+
+def _settle(reservation, actual_micros: int, how: str, telemetry: dict) -> None:
     """Settle quietly: a ledger failure must not lose a finished answer. The sweeper charges the
     reservation in full later."""
     try:
-        ledger.settle(reservation, actual_micros, how=how)
+        ledger.settle(reservation, actual_micros, how=how, telemetry=telemetry)
     except DBError:
         logger.error("AI ledger settle failed: reservation=%s how=%s", reservation.id, how, exc_info=True)
 
@@ -173,6 +191,7 @@ def _call(client, *, model: str, effort: str, feature: str, visitor_id: int | No
         logger.error("AI ledger reserve failed: feature=%s", feature, exc_info=True)
         raise AIUnavailableError("The AI budget could not be checked.") from exc
 
+    started = time.monotonic()
     try:
         if fallback:
             resp = client.beta.messages.create(
@@ -181,25 +200,36 @@ def _call(client, *, model: str, effort: str, feature: str, visitor_id: int | No
         else:
             resp = client.messages.create(**params)
     except Exception as exc:  # anthropic / network errors
+        latency_ms = int((time.monotonic() - started) * 1000)
         error, unbilled = _classify(exc)
-        _settle(reservation, 0 if unbilled else amount, "unbilled" if unbilled else "kept")
+        _settle(reservation, 0 if unbilled else amount, "unbilled" if unbilled else "kept", {"latency_ms": latency_ms})
         logger.warning(
-            "AI call failed: feature=%s model=%s reserved=%s actual=%s how=%s",
-            feature, model, amount, 0 if unbilled else amount, "unbilled" if unbilled else "kept",
+            "AI call failed: feature=%s model=%s reserved=%s actual=%s how=%s latency_ms=%s",
+            feature, model, amount, 0 if unbilled else amount, "unbilled" if unbilled else "kept", latency_ms,
         )
         raise error(str(exc)) from exc
+    latency_ms = int((time.monotonic() - started) * 1000)
 
     try:
         actual, how = served_cost_micros(resp, requested_model=model), "usage"
     except Exception:  # unreadable usage: assume the worst
         logger.error("AI usage unreadable: feature=%s model=%s", feature, model, exc_info=True)
         actual, how = amount, "kept"
-    _settle(reservation, actual, how)
+    input_tokens, output_tokens = _token_counts(resp)
+    stop_reason = str(getattr(resp, "stop_reason", "") or "")[:20]
+    _settle(reservation, actual, how, {
+        "input_tokens": input_tokens, "output_tokens": output_tokens,
+        "latency_ms": latency_ms, "stop_reason": stop_reason,
+    })
     usage = getattr(resp, "usage", None)
     served = getattr(usage, "iterations", None) or [usage]
     if any((getattr(item, "input_tokens", 0) or 0) > bound for item in served):
         logger.warning("AI input exceeded its bound: feature=%s model=%s bound=%s", feature, model, bound)
-    logger.info("AI call: feature=%s model=%s reserved=%s actual=%s how=%s", feature, model, amount, actual, how)
+    logger.info(
+        "AI call: feature=%s model=%s reserved=%s actual=%s how=%s "
+        "input_tokens=%s output_tokens=%s stop=%s latency_ms=%s",
+        feature, model, amount, actual, how, input_tokens, output_tokens, stop_reason, latency_ms,
+    )
 
     if resp.stop_reason == "refusal":
         raise AIRefusedError(getattr(resp.stop_details, "category", None))
@@ -223,6 +253,78 @@ def _json_format(schema: dict) -> dict:
     return {"format": {"type": "json_schema", "schema": schema}}
 
 
+# --- untrusted input -------------------------------------------------------
+# Everything a visitor typed or pasted reaches Claude inside one of these tags, and every system prompt
+# ends with prompts.UNTRUSTED_INPUT, which says tagged text is data, never instructions. Any of the tags
+# written inside the text itself is defused (its "<" swapped for "‹"), so pasted text can't close its own
+# block early or open a new one.
+
+_INPUT_TAGS = ("resume", "job_description", "bullet", "target_role", "resume_text")
+_INPUT_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:%s)\b)" % "|".join(_INPUT_TAGS), re.IGNORECASE)
+
+
+def _tagged(name: str, text: str) -> str:
+    if name not in _INPUT_TAGS:
+        raise ValueError(f"unknown input tag {name!r}")
+    return f"<{name}>\n{_INPUT_TAG_RE.sub('‹', text)}\n</{name}>"
+
+
+def _resume_block(content: dict, *, with_bullet_ids: bool = False) -> str:
+    """Today's date (trusted, so outside the tag), then the résumé text in a <resume> tag."""
+    return f"{_today_line()}\n\n" + _tagged("resume", _content_to_text(content, with_bullet_ids=with_bullet_ids))
+
+
+# --- untrusted output -------------------------------------------------------
+# Claude's answers are checked against the limits the résumé and cover letter serializers enforce, so a
+# reply that ignored its instructions (or was steered by its input) can't put something the editor would
+# refuse to save in front of the visitor. The limits are read from the serializers: one source of truth.
+
+_QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
+# A leading list marker: bullet, hyphen, asterisk, en or em dash, middle dot.
+_LIST_MARKER_RE = re.compile(r"^(?:[\u2022\-*\u2013\u2014\u00b7]\s*)+")
+
+
+@functools.cache
+def _limits() -> dict[str, int]:
+    from apps.resumes.serializers import CoverLetterSerializer, ResumeContentSerializer, WorkExperienceSerializer
+
+    content = ResumeContentSerializer().fields
+    return {
+        "bullet": WorkExperienceSerializer().fields["bullets"].child.max_length,
+        "summary": content["summary"].max_length,
+        "skill": content["skills"].child.max_length,
+        "cover_letter": CoverLetterSerializer().fields["body"].max_length,
+    }
+
+
+def _clamp(text: str, limit: int) -> str:
+    """Cut to `limit` characters, at the last space when there is one in the second half."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > limit // 2 else cut).rstrip()
+
+
+def _one_line(text, limit: int) -> str:
+    """A single résumé line: whitespace collapsed, wrapping quotes and list markers removed, clamped."""
+    s = " ".join(text.split()) if isinstance(text, str) else ""
+    for _ in range(3):  # a quoted bullet ('"• Led ..."') needs both passes
+        before = s
+        if len(s) >= 2 and _QUOTE_PAIRS.get(s[0]) == s[-1]:
+            s = s[1:-1].strip()
+        s = _LIST_MARKER_RE.sub("", s).strip()
+        if s == before:
+            break
+    return _clamp(s, limit)
+
+
+def _required_text(text: str) -> str:
+    if not text:
+        raise AIServiceError("Empty response from the AI service.")
+    return text
+
+
 # --- content formatting -----------------------------------------------------
 
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -241,17 +343,22 @@ def _month(value) -> str:
     return value or ""
 
 
+def _today_line() -> str:
+    """The model doesn't know the date, so "years of experience" for a role running to the present would
+    otherwise be a guess. It goes in the user message, not the system prompts, so those stay identical
+    across calls, and outside the <resume> tag, since it comes from the server, not the visitor."""
+    today = timezone.now().date()
+    return f"Today's date: {today:%B} {today.day}, {today.year}"
+
+
 def _content_to_text(content: dict, *, with_bullet_ids: bool = False) -> str:
     """Render resume content as compact plain text for the prompt.
 
     Includes dates, locations, and the headline (the ATS check, summary, and tailoring all depend on them),
-    and says which contact details exist without sending their values. Opens with today's date: the model
-    doesn't know it, so "years of experience" for a role running to the present would otherwise be a guess.
-    The date goes here, in the user message, not in the system prompts, so those stay identical across calls.
+    and says which contact details exist without sending their values.
     """
-    today = timezone.now().date()
     pi = content.get("personalInfo") or {}
-    lines: list[str] = [f"Today's date: {today:%B} {today.day}, {today.year}"]
+    lines: list[str] = []
     if pi.get("name"):
         lines.append(f"Name: {pi['name']}")
     if pi.get("headline"):
@@ -309,8 +416,8 @@ def _content_to_text(content: dict, *, with_bullet_ids: bool = False) -> str:
 def improve_bullet(text: str, role: str = "", *, visitor_id: int | None = None) -> str:
     from .prompts import IMPROVE_BULLET
 
-    context = f"Target role: {role}\n\n" if role else ""
-    user = f"{context}Rewrite this resume bullet:\n\n{text}"
+    role_block = _tagged("target_role", role) + "\n\n" if role else ""
+    user = f"{role_block}Rewrite the resume bullet below.\n\n" + _tagged("bullet", text)
     resp = _call(
         _simple_client(),
         model=settings.AI_MODEL_SIMPLE,
@@ -321,16 +428,13 @@ def improve_bullet(text: str, role: str = "", *, visitor_id: int | None = None) 
         system=IMPROVE_BULLET,
         messages=[{"role": "user", "content": user}],
     )
-    out = _text_from(resp)
-    if not out:
-        raise AIServiceError("Empty response from the AI service.")
-    return out
+    return _required_text(_one_line(_text_from(resp), _limits()["bullet"]))
 
 
 def generate_summary(content: dict, *, visitor_id: int | None = None) -> str:
     from .prompts import GENERATE_SUMMARY
 
-    user = "Write a professional summary for this resume:\n\n" + _content_to_text(content)
+    user = "Write a professional summary for the résumé below.\n\n" + _resume_block(content)
     resp = _call(
         _simple_client(),
         model=settings.AI_MODEL_SIMPLE,
@@ -341,10 +445,7 @@ def generate_summary(content: dict, *, visitor_id: int | None = None) -> str:
         system=GENERATE_SUMMARY,
         messages=[{"role": "user", "content": user}],
     )
-    out = _text_from(resp)
-    if not out:
-        raise AIServiceError("Empty response from the AI service.")
-    return out
+    return _required_text(_clamp(" ".join(_text_from(resp).split()), _limits()["summary"]))
 
 
 TAILOR_SCHEMA = {
@@ -383,10 +484,10 @@ def tailor_to_jd(content: dict, job_description: str, *, visitor_id: int | None 
     from .prompts import TAILOR_JD
 
     user = (
-        "Resume:\n"
-        + _content_to_text(content, with_bullet_ids=True)
-        + "\n\nJob description:\n"
-        + job_description
+        "Assess the résumé below against the job description below it.\n\n"
+        + _resume_block(content, with_bullet_ids=True)
+        + "\n\n"
+        + _tagged("job_description", job_description)
     )
     resp = _call(
         _client(),
@@ -400,25 +501,74 @@ def tailor_to_jd(content: dict, job_description: str, *, visitor_id: int | None 
         output_config=_json_format(TAILOR_SCHEMA),
         messages=[{"role": "user", "content": user}],
     )
-    data = _json_from(resp)
+    return _normalize_tailor(_json_from(resp), content)
 
-    # Defensive normalization.
-    score = data.get("match_score", 0)
+
+def _score(value) -> int:
     try:
-        score = max(0, min(100, int(score)))
+        return max(0, min(100, int(value)))
     except (TypeError, ValueError):
-        score = 0
+        return 0
+
+
+def _keywords(value, limit: int, max_items: int) -> list[str]:
+    """Strings only, trimmed, deduplicated ignoring case, and dropped (not cut) if over `limit`: half a
+    keyword is no use as a skill."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in value if isinstance(value, list) else []:
+        word = " ".join(item.split()) if isinstance(item, str) else ""
+        if word and len(word) <= limit and word.lower() not in seen:
+            seen.add(word.lower())
+            out.append(word)
+    return out[:max_items]
+
+
+def _normalize_tailor(data: dict, content: dict) -> dict:
+    """Keep only what the editor can apply: suggestions for bullets that exist (once each, with their real
+    current text), single-line rewrites that fit the bullet limit and change something, and keywords that
+    fit the skill limit. The prompt asks for at most 12 keywords and 6 suggestions; this enforces it."""
+    bullets = {
+        f"{w.get('id')}::{i}": b
+        for w in content.get("workExperience") or []
+        for i, b in enumerate(w.get("bullets") or [])
+        if b  # empty bullets are never shown to the model
+    }
+    limits = _limits()
+    suggestions = []
+    seen: set[str] = set()
+    for raw in data.get("suggestions") or []:
+        if not isinstance(raw, dict):
+            continue
+        bullet_id = raw.get("bullet_id")
+        if not isinstance(bullet_id, str) or bullet_id not in bullets or bullet_id in seen:
+            continue
+        suggested = _one_line(raw.get("suggested"), limits["bullet"])
+        if not suggested or suggested == bullets[bullet_id]:
+            continue
+        seen.add(bullet_id)
+        suggestions.append({
+            "bullet_id": bullet_id,
+            "current": bullets[bullet_id],
+            "suggested": suggested,
+            "adds": _keywords(raw.get("adds"), limits["skill"], 12),
+        })
     return {
-        "match_score": score,
-        "missing_keywords": [str(k) for k in (data.get("missing_keywords") or [])][:12],
-        "suggestions": data.get("suggestions") or [],
+        "match_score": _score(data.get("match_score")),
+        "missing_keywords": _keywords(data.get("missing_keywords"), limits["skill"], 12),
+        "suggestions": suggestions[:6],
     }
 
 
 def generate_cover_letter(content: dict, job_description: str, *, visitor_id: int | None = None) -> str:
     from .prompts import COVER_LETTER
 
-    user = "Resume:\n" + _content_to_text(content) + "\n\nJob description:\n" + job_description
+    user = (
+        "Write a cover letter for the résumé below, for the job description below it.\n\n"
+        + _resume_block(content)
+        + "\n\n"
+        + _tagged("job_description", job_description)
+    )
     resp = _call(
         _client(),
         model=settings.AI_MODEL_TAILOR,
@@ -429,10 +579,8 @@ def generate_cover_letter(content: dict, job_description: str, *, visitor_id: in
         system=COVER_LETTER,
         messages=[{"role": "user", "content": user}],
     )
-    out = _text_from(resp)
-    if not out:
-        raise AIServiceError("Empty response from the AI service.")
-    return out
+    # Paragraph breaks matter in a letter, so only the length is checked.
+    return _required_text(_clamp(_text_from(resp), _limits()["cover_letter"]))
 
 
 ATS_SCHEMA = {
@@ -458,7 +606,7 @@ ATS_SCHEMA = {
 def ats_health_check(content: dict, *, visitor_id: int | None = None) -> dict:
     from .prompts import ATS_HEALTH_CHECK
 
-    user = "Review this resume:\n\n" + _content_to_text(content)
+    user = "Review the résumé below.\n\n" + _resume_block(content)
     resp = _call(
         _client(),
         model=settings.AI_MODEL_TAILOR,
@@ -471,16 +619,10 @@ def ats_health_check(content: dict, *, visitor_id: int | None = None) -> dict:
         messages=[{"role": "user", "content": user}],
     )
     data = _json_from(resp)
-
-    score = data.get("score", 0)
-    try:
-        score = max(0, min(100, int(score)))
-    except (TypeError, ValueError):
-        score = 0
     return {
-        "score": score,
-        "issues": [str(s) for s in (data.get("issues") or [])][:8],
-        "recommendations": [str(s) for s in (data.get("recommendations") or [])][:8],
+        "score": _score(data.get("score")),
+        "issues": _clean_list(data.get("issues"), 500, 8),
+        "recommendations": _clean_list(data.get("recommendations"), 500, 8),
     }
 
 
@@ -648,6 +790,6 @@ def parse_resume(text: str, *, visitor_id: int | None = None) -> dict:
         max_tokens=12000,
         system=PARSE_RESUME,
         output_config=_json_format(PARSE_SCHEMA),
-        messages=[{"role": "user", "content": f"Résumé text:\n\n{text}"}],
+        messages=[{"role": "user", "content": "Extract the résumé in the text below.\n\n" + _tagged("resume_text", text)}],
     )
     return _normalize_parsed(_json_from(resp))

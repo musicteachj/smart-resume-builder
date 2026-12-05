@@ -154,14 +154,15 @@ def reserve(*, amount_micros: int, feature: str, model: str, visitor_id: int | N
     return Reservation(row.id, today, amount_micros, visitor_id)
 
 
-def settle(reservation: Reservation, actual_micros: int, *, how: SettledHow) -> bool:
+def settle(reservation: Reservation, actual_micros: int, *, how: SettledHow, telemetry: dict | None = None) -> bool:
     """Replace the reservation with what the call cost. True if this call settled it, False if it
-    was already settled (a second settle does nothing)."""
+    was already settled (a second settle does nothing). `telemetry` sets the reservation's
+    `input_tokens`, `output_tokens`, `latency_ms`, and `stop_reason` in the same statement."""
     if actual_micros < 0:
         raise ValueError("actual_micros must not be negative")
     with transaction.atomic(durable=True):
         updated = AIReservation.objects.filter(pk=reservation.id, settled_at__isnull=True).update(
-            settled_at=utcnow(), actual_micros=actual_micros, settled_how=how
+            settled_at=utcnow(), actual_micros=actual_micros, settled_how=how, **(telemetry or {})
         )
         if updated == 0:
             return False
