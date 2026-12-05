@@ -68,11 +68,11 @@
         },
         {
           "name": "DEMO_STARTS_PER_HOUR",
-          "value": "15"
+          "value": "5"
         },
         {
           "name": "DEMO_STARTS_PER_DAY",
-          "value": "50"
+          "value": "10"
         }
       ],
       "secrets": [

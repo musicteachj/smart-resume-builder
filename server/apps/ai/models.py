@@ -66,6 +66,14 @@ class AIReservation(models.Model):
     created_at = models.DateTimeField()
     settled_at = models.DateTimeField(null=True)
     settled_how = models.CharField(max_length=10, choices=SETTLED_HOW_CHOICES, blank=True)
+    # Telemetry, filled in when the call settles (blank or null for a swept reservation, and tokens are null
+    # for a call that failed upstream). Counts and timings only: never prompt or résumé text. Nullable or
+    # with a database default, so tasks still running the previous release keep inserting rows while a
+    # deploy rolls out after the migration.
+    input_tokens = models.IntegerField(null=True)  # every attempt, cache reads and writes included
+    output_tokens = models.IntegerField(null=True)  # thinking included
+    latency_ms = models.IntegerField(null=True)
+    stop_reason = models.CharField(max_length=40, blank=True, db_default="")
 
     class Meta:
         indexes = [

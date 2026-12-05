@@ -149,6 +149,9 @@ MIDDLEWARE = [
     # WhiteNoise (serves the built SPA + static) is inserted right after CSP below for
     # non-DEBUG, so the files it answers itself (index.html, assets) still get the CSP.
     "corsheaders.middleware.CorsMiddleware",
+    # Refuses a body over MAX_REQUEST_BODY_BYTES (413) before anything reads it. Inside the security
+    # and CSP middleware, so the 413 still carries their headers; nothing above it reads the body.
+    "config.middleware.RequestBodyLimitMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -175,7 +178,7 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "True").lower() in (
         "true", "1", "yes",
     )
-    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30  # 30 days; no preload (deliberate)
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365  # one year; no preload (deliberate)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True  # covers *.resume.…; other apps live on the parent domain
     # Preload is off on purpose (see above), so silence its warning; CI runs
     # `check --deploy --fail-level WARNING` and should fail only on new issues.
@@ -455,6 +458,13 @@ def _env_int(name: str, default: str, *, minimum: int) -> int:
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.
 REFRESH_REUSE_GRACE_SECONDS = _env_int("REFRESH_REUSE_GRACE_SECONDS", "30", minimum=0)
+
+# The largest request body accepted, in bytes (config.middleware.RequestBodyLimitMiddleware answers 413
+# above it). DRF parses JSON straight from the request stream, so Django's own DATA_UPLOAD_MAX_MEMORY_SIZE
+# never applies to API requests, and gunicorn and the ALB set no limit. The largest valid résumé is about
+# 900 KB even in four-byte characters; a demo guest's is capped at 64 KB.
+MAX_REQUEST_BODY_BYTES = _env_int("MAX_REQUEST_BODY_BYTES", str(1024 * 1024), minimum=64 * 1024)
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_REQUEST_BODY_BYTES
 
 # Per-user AI call limits (admins and DEBUG bypass them).
 AI_DAILY_LIMIT = _env_int("AI_DAILY_LIMIT", "10", minimum=0)

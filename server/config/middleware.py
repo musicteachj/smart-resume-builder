@@ -28,8 +28,12 @@ CSP_POLICY = "; ".join(
         "frame-ancestors 'none'",
         "base-uri 'self'",
         "form-action 'self'",
+        "object-src 'none'",
     ]
 )
+
+# The app uses none of these browser features; deny them to the page and to any frame it embeds.
+PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()"
 
 
 class HealthCheckMiddleware:
@@ -65,8 +69,32 @@ class HealthCheckMiddleware:
         return JsonResponse({"status": "ready"})
 
 
+class RequestBodyLimitMiddleware:
+    """Answer 413 when the declared body is larger than MAX_REQUEST_BODY_BYTES, without reading it.
+
+    DRF hands the raw request stream to its JSON parser, which reads it whole, so this is the only
+    size limit an API request meets. A body sent without a Content-Length (chunked) is not a risk:
+    DRF treats it as empty and never reads it. A missing or malformed Content-Length is left to the
+    parsers, which treat it the same way.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        try:
+            length = int(request.META.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            length = 0
+        if length > settings.MAX_REQUEST_BODY_BYTES:
+            return JsonResponse(
+                {"detail": "This request is too large.", "code": "request_too_large"}, status=413
+            )
+        return self.get_response(request)
+
+
 class ContentSecurityPolicyMiddleware:
-    """Attach a CSP header to every response in production.
+    """Attach the CSP and Permissions-Policy headers to every response in production.
 
     No-op under DEBUG: the Vite dev server relies on inline scripts and websocket
     HMR that a strict policy would block, and dev traffic never leaves localhost.
@@ -80,4 +108,5 @@ class ContentSecurityPolicyMiddleware:
         response = self.get_response(request)
         if not settings.DEBUG:
             response.setdefault("Content-Security-Policy", CSP_POLICY)
+            response.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
         return response

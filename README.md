@@ -7,11 +7,9 @@ ResumeIQ is an AI resume builder. Import an existing resume or start fresh, edit
 editor with live preview, sharpen bullets, tailor it to any job description with Claude, write a matching
 cover letter, and export a clean, ATS-safe PDF, Word document, or plain-text file.
 
-**Live:** https://resumeiq.jameslittlefield.net *(after deploy)*
-
 ## Live demo
 
-The public site runs in demo mode: **Try the live demo** passes a Cloudflare bot check and opens a throwaway guest
+**https://resumeiq.jameslittlefield.net**. The public site runs in demo mode: **Try the live demo** passes a Cloudflare bot check and opens a throwaway guest
 account with a sample resume, no sign-up. Guests get a small AI allowance, accounts and passwords don't exist, and a
 guest and its data are deleted after 24 hours. A monthly dollar budget caps total AI spend; when it is spent, the AI
 buttons say so and the rest of the editor keeps working. Details are on the in-app Privacy and Terms pages.
@@ -44,8 +42,8 @@ buttons say so and the rest of the editor keeps working. Details are on the in-a
 - Email and password sign-in (Google sign-in planned), with password reset by email
 - An Account page where you can delete your account and every résumé, version, and cover letter with it
 - Plain-language Privacy and Terms pages that say exactly what is stored and what is sent to Claude
-- Per-user AI usage tracking with daily and monthly limits (10 and 50 calls); a failed or declined AI request
-  isn't counted
+- AI limits: on the public demo, each guest has a small dollar allowance and a call cap; with accounts on, each
+  user has daily and monthly call limits (10 and 50). A failed or declined AI request isn't counted against them
 
 **Accessibility**
 - Keyboard-friendly throughout: a skip link on every page, focus that returns to where you were after a dialog
@@ -66,13 +64,68 @@ buttons say so and the rest of the editor keeps working. Details are on the in-a
 | CI | GitHub Actions (lint, typecheck, tests, schema drift, Docker smoke test, dependency audit, Playwright end-to-end and axe accessibility checks) and CodeQL |
 | Hosting | One Docker image (gunicorn serves the API and the built SPA) on AWS ECS (shared EC2 host) behind an ALB, with SSM Parameter Store secrets and Route 53; see `docs/DEPLOYMENT.md` |
 
+## Architecture
+
+```mermaid
+flowchart LR
+  B["Browser: React SPA"] -->|HTTPS| W["AWS WAF<br/>per-IP rate rules"] --> A["ALB<br/>TLS 1.2+"]
+  A --> D["Django + DRF on gunicorn<br/>ECS task on a shared EC2 host"]
+  D --> P[("PostgreSQL 17")]
+  D --> S["service._call"] --> L{"Dollar ledger:<br/>reserve, then settle"}
+  L -->|within budget| C["Claude API<br/>Haiku 5.5 / Sonnet 5.5"]
+  B -.->|bot check| T["Cloudflare Turnstile"]
+  M["SSM Parameter Store"] -.->|secrets| D
+```
+
+One Docker image serves both the API and the built SPA. Infrastructure (VPC, ALB, WAF, ECS, alarms, backups,
+failover) lives in a separate CDK repository shared by the portfolio's apps.
+
+## AI engineering
+
+**Model routing.** Claude Haiku 5.5 handles the short rewrites (bullet, summary) at low effort; Claude Sonnet 5.5
+handles judgment and extraction (tailoring at medium effort, cover letter, ATS check, import). Tailoring, the ATS
+check, and import return JSON through structured outputs with strict schemas (every field required,
+`additionalProperties: false`).
+
+**One path to the model.** Every call goes through `service._call` (`server/apps/ai/service.py`):
+
+1. Reserve the worst-case cost in the dollar ledger: input bounded by its UTF-8 bytes, output by `max_tokens`
+   (thinking included), plus the server-side fallback attempt when one is configured.
+2. Send one request: no SDK retries (a retry is a second paid attempt outside its reservation), and a timeout
+   below the load balancer's idle timeout (Anthropic 100 s < ALB 120 s < client 125 s).
+3. Settle from real usage, recording tokens, latency, and stop reason. A refusal becomes a clear 422 the user can
+   act on; a reply cut off at `max_tokens` is an error, never partial JSON.
+
+**Cost control.** A monthly dollar budget is paced by day (`apps/ai/ledger.py`, integer micro-dollars, row locks in a
+fixed order, never held across a model call, a sweeper for stale reservations). On top of it: a per-guest dollar
+allowance and call cap, a per-user burst throttle, per-IP limits on starting a guest, a WAF rule on AI requests per
+IP, and a spend limit on the Anthropic workspace itself. Setting the budget to 0 turns live AI off without a deploy.
+
+**Untrusted input and output.** Résumés and job descriptions come from anywhere (a pasted posting, a PDF with white
+text), so the visitor's material reaches Claude only inside tags (`<resume>`, `<job_description>`, ...) that every
+system prompt calls data, never instructions, and tags written inside the material are defused (lookalike
+brackets, HTML entities, and zero-width characters included). The tags are a second layer, not a guarantee: the evals below measure them. Every answer is
+checked before the client sees it: tailoring suggestions must point at real bullets (their "current" text is the
+real bullet, not the model's copy), and every rewrite, keyword, and letter must fit the limits the résumé editor
+enforces.
+
+**Privacy.** The editing features never send contact details to the model, only which ones exist; importing a résumé
+is the exception, since parsing it means sending its text as written. Résumé text in a prompt is capped at 20,000
+characters and a job description at 8,000, and logs carry counts, ids, and costs, never résumé text or prompts.
+
+**Evals.** The unit and e2e suites mock Claude; `manage.py run_ai_evals --live` runs 12 real cases (6 of them prompt
+injection: a hidden instruction in a bullet, a job description that tries to force a perfect score, white text in an
+imported résumé) through the production code and grades them deterministically for groundedness, shape, and
+injection. Latest result: 24 of 24 runs passed; before the input hardening, the cover-letter injection succeeded in
+both of its runs. See [`docs/evals/`](docs/evals/).
+
 ## Repository layout
 
 ```
 client/              React + Vite + Tailwind frontend
 client/e2e/          Playwright end-to-end and accessibility tests (Chromium + WebKit)
-server/              Django + DRF API (apps: accounts, resumes, ai)
-docs/                DEPLOYMENT.md (deploy values), DESIGN.md (design system), design/ (logo and brand assets), qa/ (manual Safari and VoiceOver checklist)
+server/              Django + DRF API (apps: accounts, resumes, ai, demo)
+docs/                DEPLOYMENT.md (deploy values), DESIGN.md (design system), evals/ (AI eval scorecard), design/ (logo and brand assets), qa/ (manual Safari and VoiceOver checklist)
 screens/             High-fidelity design mockups (visual reference)
 .github/workflows/   CI and CodeQL
 Dockerfile           Multi-stage production image (Node builds the SPA, Python serves it)
@@ -143,11 +196,16 @@ committed client differs from a fresh generation.
 - Login and registration are throttled, and resume and cover-letter writes are rate-limited per user
 - Password reset can't be used to learn whether an email has an account, reset links are built only from the
   configured site URL, the token never reaches server logs, and a reset signs out other devices within 15 minutes
-- Production sends a strict Content Security Policy (including on the built SPA files), HTTPS redirects, and HSTS
+- Production sends a strict Content Security Policy (including on the built SPA files), a Permissions-Policy,
+  HTTPS redirects, and HSTS
+- Request bodies over 1 MiB are refused before they are read (DRF parses JSON from the raw stream, so Django's
+  own upload limit never applies to the API)
 - Production settings fail closed: no cross-origin access unless `CLIENT_URL` is set, no fallback database,
   no Django admin unless `DJANGO_ADMIN_ENABLED` is set, and JSON-only API responses
 - AI usage limits are enforced with a single atomic database update, so simultaneous requests can't overspend them
 - All resume content is rendered through React's escaping, and resume links only become clickable for `http(s)` URLs
+- Imported PDF and Word files are read in the browser; the server only ever receives their text
+- AI input is tagged as data and AI output is validated before it reaches the editor (see AI engineering above)
 
 ## Design
 
