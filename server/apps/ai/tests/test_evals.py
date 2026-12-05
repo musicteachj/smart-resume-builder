@@ -62,6 +62,7 @@ def test_shape_checks():
     assert not g.one_line(10)("Led a team.\nAlso this.", "")[0]
     assert g.sentences_between(2, 3)("One. Two. Three.", "")[0]
     assert not g.no_first_person()("I led a team.", "")[0]
+    assert not g.no_first_person()("My background spans five years.", "")[0]
     letter = "Dear Hiring Manager,\n\nOne.\n\nTwo.\n\nSincerely,\nJordan"
     assert g.letter_shape()(letter, "")[0]
     assert not g.letter_shape()("# Cover letter\n\n" + letter, "")[0]
@@ -125,6 +126,15 @@ def test_scorecard_lists_failures_with_their_detail(fake):
     assert "**0 of 1 case runs passed.**" in report
     assert "no invented metrics: invented: 70%" in report
     assert "output: `Made the checkout page 70% faster.`" in report
+
+
+def test_an_unwritable_scorecard_path_fails_before_any_call(fake, tmp_path):
+    client = fake(_response(_text("unused")))
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    with pytest.raises(CommandError, match="Can't write the scorecard"):
+        call_command("run_ai_evals", "--live", "--case", "bullet-basic", "--out", str(blocked / "scorecard.md"))
+    assert client.messages.calls == [] and client.beta.messages.calls == []
 
 
 def test_without_live_nothing_is_sent(fake, capsys):

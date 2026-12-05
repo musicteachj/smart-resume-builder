@@ -216,7 +216,7 @@ def _call(client, *, model: str, effort: str, feature: str, visitor_id: int | No
         logger.error("AI usage unreadable: feature=%s model=%s", feature, model, exc_info=True)
         actual, how = amount, "kept"
     input_tokens, output_tokens = _token_counts(resp)
-    stop_reason = str(getattr(resp, "stop_reason", "") or "")[:20]
+    stop_reason = str(getattr(resp, "stop_reason", "") or "")[:40]
     _settle(reservation, actual, how, {
         "input_tokens": input_tokens, "output_tokens": output_tokens,
         "latency_ms": latency_ms, "stop_reason": stop_reason,
@@ -257,10 +257,14 @@ def _json_format(schema: dict) -> dict:
 # Everything a visitor typed or pasted reaches Claude inside one of these tags, and every system prompt
 # ends with prompts.UNTRUSTED_INPUT, which says tagged text is data, never instructions. Any of the tags
 # written inside the text itself is defused (its "<" swapped for "‹"), so pasted text can't close its own
-# block early or open a new one.
+# block early or open a new one. Lookalikes count too: fullwidth and small angle brackets, the HTML entity,
+# and zero-width characters inside the tag.
 
 _INPUT_TAGS = ("resume", "job_description", "bullet", "target_role", "resume_text")
-_INPUT_TAG_RE = re.compile(r"<(?=\s*/?\s*(?:%s)\b)" % "|".join(_INPUT_TAGS), re.IGNORECASE)
+_GAP = r"[\s\u200b-\u200d\u2060\ufeff]*"
+_INPUT_TAG_RE = re.compile(
+    r"(?:<|\uff1c|\ufe64|&lt;)(?=%s/?%s(?:%s)\b)" % (_GAP, _GAP, "|".join(_INPUT_TAGS)), re.IGNORECASE
+)
 
 
 def _tagged(name: str, text: str) -> str:
@@ -280,8 +284,9 @@ def _resume_block(content: dict, *, with_bullet_ids: bool = False) -> str:
 # refuse to save in front of the visitor. The limits are read from the serializers: one source of truth.
 
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
-# A leading list marker: bullet, hyphen, asterisk, en or em dash, middle dot.
-_LIST_MARKER_RE = re.compile(r"^(?:[\u2022\-*\u2013\u2014\u00b7]\s*)+")
+# A leading list marker. A bullet or middle dot is always one; a hyphen, asterisk, or en or em dash only when a
+# space follows, so "-40%" and "**Led**" keep their first character.
+_LIST_MARKER_RE = re.compile(r"^(?:[\u2022\u00b7]\s*|[\-*\u2013\u2014]\s+)+")
 
 
 @functools.cache
@@ -297,13 +302,27 @@ def _limits() -> dict[str, int]:
     }
 
 
-def _clamp(text: str, limit: int) -> str:
-    """Cut to `limit` characters, at the last space when there is one in the second half."""
+def _clamp(text: str, limit: int, *, at_sentence: bool = False) -> str:
+    """Cut to `limit` characters, at the last space when there is one in the second half. With `at_sentence`,
+    at the last sentence end in the second half instead, so a long summary or letter never stops mid-thought."""
     if len(text) <= limit:
         return text
     cut = text[:limit]
+    if at_sentence:
+        ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", cut)]
+        if ends and ends[-1] > limit // 2:
+            return cut[: ends[-1]].rstrip()
     space = cut.rfind(" ")
     return (cut[:space] if space > limit // 2 else cut).rstrip()
+
+
+def _wrapped_in_quotes(s: str) -> bool:
+    """True when the whole string is one quotation: a matching pair at the ends and no other quote of that
+    kind inside, so '"Customer Champion" award ... "Fast Track"' is left alone."""
+    if len(s) < 2 or _QUOTE_PAIRS.get(s[0]) != s[-1]:
+        return False
+    inner = s[1:-1]
+    return s[0] not in inner and s[-1] not in inner
 
 
 def _one_line(text, limit: int) -> str:
@@ -311,7 +330,7 @@ def _one_line(text, limit: int) -> str:
     s = " ".join(text.split()) if isinstance(text, str) else ""
     for _ in range(3):  # a quoted bullet ('"• Led ..."') needs both passes
         before = s
-        if len(s) >= 2 and _QUOTE_PAIRS.get(s[0]) == s[-1]:
+        if _wrapped_in_quotes(s):
             s = s[1:-1].strip()
         s = _LIST_MARKER_RE.sub("", s).strip()
         if s == before:
@@ -445,7 +464,7 @@ def generate_summary(content: dict, *, visitor_id: int | None = None) -> str:
         system=GENERATE_SUMMARY,
         messages=[{"role": "user", "content": user}],
     )
-    return _required_text(_clamp(" ".join(_text_from(resp).split()), _limits()["summary"]))
+    return _required_text(_clamp(" ".join(_text_from(resp).split()), _limits()["summary"], at_sentence=True))
 
 
 TAILOR_SCHEMA = {
@@ -541,7 +560,9 @@ def _normalize_tailor(data: dict, content: dict) -> dict:
         if not isinstance(raw, dict):
             continue
         bullet_id = raw.get("bullet_id")
-        if not isinstance(bullet_id, str) or bullet_id not in bullets or bullet_id in seen:
+        # The model sees ids as "[w1::0]" and sometimes copies the brackets.
+        bullet_id = bullet_id.strip().strip("[]").strip() if isinstance(bullet_id, str) else None
+        if bullet_id not in bullets or bullet_id in seen:
             continue
         suggested = _one_line(raw.get("suggested"), limits["bullet"])
         if not suggested or suggested == bullets[bullet_id]:
@@ -580,7 +601,7 @@ def generate_cover_letter(content: dict, job_description: str, *, visitor_id: in
         messages=[{"role": "user", "content": user}],
     )
     # Paragraph breaks matter in a letter, so only the length is checked.
-    return _required_text(_clamp(_text_from(resp), _limits()["cover_letter"]))
+    return _required_text(_clamp(_text_from(resp), _limits()["cover_letter"], at_sentence=True))
 
 
 ATS_SCHEMA = {

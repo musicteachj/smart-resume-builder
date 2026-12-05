@@ -73,7 +73,7 @@ class AIReservation(models.Model):
     input_tokens = models.IntegerField(null=True)  # every attempt, cache reads and writes included
     output_tokens = models.IntegerField(null=True)  # thinking included
     latency_ms = models.IntegerField(null=True)
-    stop_reason = models.CharField(max_length=20, blank=True, db_default="")
+    stop_reason = models.CharField(max_length=40, blank=True, db_default="")
 
     class Meta:
         indexes = [

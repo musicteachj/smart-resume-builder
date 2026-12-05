@@ -252,3 +252,9 @@ def test_the_call_log_line_carries_the_telemetry(fake, content, caplog):
         real_ats_health_check(content)
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("AI call:"))
     assert "input_tokens=3000 output_tokens=1500 stop=end_turn latency_ms=" in line
+
+
+def test_a_long_stop_reason_is_stored_whole(fake, content):
+    fake(_response(_text(ATS_JSON), stop_reason="model_context_window_exceeded"))
+    real_ats_health_check(content)
+    assert AIReservation.objects.get().stop_reason == "model_context_window_exceeded"

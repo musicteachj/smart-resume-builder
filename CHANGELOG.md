@@ -38,15 +38,20 @@ shows the hardening working: before it, a job description could make the cover l
   to the unauthenticated `/api/demo/start` could be read whole into a 640 MiB task. `DATA_UPLOAD_MAX_MEMORY_SIZE`
   now matches the cap.
 - Prompt-injection hardening: the visitor's material reaches Claude only inside `<resume>`, `<job_description>`,
-  `<bullet>`, `<target_role>`, or `<resume_text>` tags, any of those tags written inside the material is defused, and
+  `<bullet>`, `<target_role>`, or `<resume_text>` tags, any of those tags written inside the material is defused
+  (fullwidth and small angle brackets, `&lt;`, and zero-width characters inside the tag included), and
   every system prompt ends with `prompts.UNTRUSTED_INPUT` (tagged text is data, never instructions). Today's date
   stays outside the tags, since it comes from the server.
 - AI output is validated against the limits the editor enforces (read from the serializers): an improved bullet is
   one line without wrapping quotes or list markers, up to 500 characters; a summary up to 1,000; a cover letter up to
-  8,000; ATS issues and recommendations strings only, up to 500 each.
+  8,000, the last two cut at a sentence end; ATS issues and recommendations strings only, up to 500 each. Quotes
+  and a leading "-" or "*" are kept when they are part of the text ("-40% cloud spend", "**Led**").
 - Tailoring suggestions are normalized on the server (closing a deferred item from the 2026-10-18 review): only
-  suggestions for bullets that exist, once each, with the real bullet as their current text, a rewrite that changes
+  suggestions for bullets that exist (an id copied with its brackets, "[w1::0]", still counts), once each, with the real bullet as their current text, a rewrite that changes
   something, at most 6; keywords are deduplicated, at most 12, and dropped if longer than the 60-character skill limit.
+- `react-router-dom` 7.18.4 to 7.18.7 for two high-severity advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). Both
+  affect server rendering and framework-mode data loading, which the app doesn't use (client-side `BrowserRouter`
+  only), but they failed the dependency audit.
 - Production responses add `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()` and
   `object-src 'none'` to the CSP; HSTS goes from 30 days to one year (still no preload).
 

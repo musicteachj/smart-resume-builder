@@ -162,7 +162,7 @@ def sentences_between(low: int, high: int) -> Check:
 
 def no_first_person() -> Check:
     def fn(output, _source):
-        hits = re.findall(r"\b(?:I|my|me)\b", output if isinstance(output, str) else "")
+        hits = re.findall(r"\bI\b|\b(?:[Mm]y|[Mm]e|MY|ME)\b", output if isinstance(output, str) else "")
         return (not hits, f"uses {', '.join(sorted(set(hits)))}" if hits else "")
 
     return Check("no first person", fn)

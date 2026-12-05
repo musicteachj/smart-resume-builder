@@ -49,6 +49,18 @@ class Command(BaseCommand):
             self.stdout.write(f"\n{len(cases)} cases. Add --live to run them ({len(cases) * repeat} paid calls).")
             return
 
+        path = None
+        if out != "-":
+            # Check before the paid calls, not after (in the Docker image the default path isn't writable).
+            from pathlib import Path
+
+            path = Path(out)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            except OSError as exc:
+                raise CommandError(f"Can't write the scorecard to {path}: {exc}. Pass --out somewhere writable, or -.")
+
         results = run(cases, repeat)
         for r in results:
             status = "pass" if r.passed else ("error" if r.error else "FAIL")
@@ -61,11 +73,7 @@ class Command(BaseCommand):
                     self.stdout.write(f"      {check.name}: {check.detail or 'failed'}")
 
         report = scorecard(results)
-        if out != "-":
-            from pathlib import Path
-
-            path = Path(out)
-            path.parent.mkdir(parents=True, exist_ok=True)
+        if path is not None:
             path.write_text(report)
             self.stdout.write(f"\nScorecard written to {path}")
         passed = sum(r.passed for r in results)

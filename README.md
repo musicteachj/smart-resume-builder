@@ -103,13 +103,15 @@ IP, and a spend limit on the Anthropic workspace itself. Setting the budget to 0
 
 **Untrusted input and output.** Résumés and job descriptions come from anywhere (a pasted posting, a PDF with white
 text), so the visitor's material reaches Claude only inside tags (`<resume>`, `<job_description>`, ...) that every
-system prompt calls data, never instructions, and tags written inside the material are defused. Every answer is
+system prompt calls data, never instructions, and tags written inside the material are defused (lookalike
+brackets and the HTML entity included). The tags are a second layer, not a guarantee: the evals below measure them. Every answer is
 checked before the client sees it: tailoring suggestions must point at real bullets (their "current" text is the
 real bullet, not the model's copy), and every rewrite, keyword, and letter must fit the limits the résumé editor
 enforces.
 
-**Privacy.** Contact details are never sent to the model (only which ones exist), prompt input is capped at 20,000
-characters, and logs carry counts, ids, and costs, never résumé text or prompts.
+**Privacy.** The editing features never send contact details to the model, only which ones exist; importing a résumé
+is the exception, since parsing it means sending its text as written. Résumé text in a prompt is capped at 20,000
+characters and a job description at 8,000, and logs carry counts, ids, and costs, never résumé text or prompts.
 
 **Evals.** The unit and e2e suites mock Claude; `manage.py run_ai_evals --live` runs 12 real cases (6 of them prompt
 injection: a hidden instruction in a bullet, a job description that tries to force a perfect score, white text in an
