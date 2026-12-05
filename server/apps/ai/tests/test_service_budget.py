@@ -199,3 +199,62 @@ def test_the_fallback_doubles_the_reservation_and_has_its_own_max_tokens(fake, c
     single = AIReservation.objects.exclude(amount_micros=with_fallback).get().amount_micros
     # reservation_micros rounds the sum up, so an odd byte count can differ by one.
     assert 2 * single - 1 <= with_fallback <= 2 * single
+
+
+# --- telemetry ----------------------------------------------------------------
+# Each settled reservation also records what the call used and how it ended, so cost, latency, and
+# refusal rate can be read per feature without logging any prompt or résumé text.
+
+
+def test_a_settled_call_records_tokens_latency_and_how_it_ended(fake, content):
+    fake(_response(_text(ATS_JSON)))
+    real_ats_health_check(content)
+    r = AIReservation.objects.get()
+    assert (r.input_tokens, r.output_tokens, r.stop_reason) == (3_000, 1_500, "end_turn")
+    assert r.latency_ms is not None and r.latency_ms >= 0
+
+
+def test_a_fallback_call_sums_tokens_across_attempts(fake, content):
+    usage = SimpleNamespace(
+        input_tokens=0, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0,
+        iterations=[
+            SimpleNamespace(model="claude-sonnet-5-5", input_tokens=1_000, output_tokens=10,
+                            cache_read_input_tokens=0, cache_creation_input_tokens=0),
+            SimpleNamespace(model="claude-sonnet-5", input_tokens=1_000, output_tokens=500,
+                            cache_read_input_tokens=200, cache_creation_input_tokens=0),
+        ],
+    )
+    fake(_response(_text(ATS_JSON), usage=usage))
+    real_ats_health_check(content)
+    r = AIReservation.objects.get()
+    assert (r.input_tokens, r.output_tokens) == (2_200, 510)
+
+
+def test_a_refusal_records_its_stop_reason(fake, content):
+    fake(_response(stop_reason="refusal", category="cyber"))
+    with pytest.raises(AIRefusedError):
+        real_ats_health_check(content)
+    assert AIReservation.objects.get().stop_reason == "refusal"
+
+
+def test_a_failed_call_records_latency_but_no_tokens(fake, content):
+    fake(status_error(529, "overloaded"))
+    with pytest.raises(AIUnavailableError):
+        real_ats_health_check(content)
+    r = AIReservation.objects.get()
+    assert (r.input_tokens, r.output_tokens, r.stop_reason) == (None, None, "")
+    assert r.latency_ms is not None
+
+
+def test_the_call_log_line_carries_the_telemetry(fake, content, caplog):
+    fake(_response(_text(ATS_JSON)))
+    with caplog.at_level("INFO", logger="apps.ai.service"):
+        real_ats_health_check(content)
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("AI call:"))
+    assert "input_tokens=3000 output_tokens=1500 stop=end_turn latency_ms=" in line
+
+
+def test_a_long_stop_reason_is_stored_whole(fake, content):
+    fake(_response(_text(ATS_JSON), stop_reason="model_context_window_exceeded"))
+    real_ats_health_check(content)
+    assert AIReservation.objects.get().stop_reason == "model_context_window_exceeded"

@@ -184,3 +184,66 @@ def test_admin_mounted_in_debug(client, settings, reload_urls):
     res = client.get("/admin/")
     assert res.status_code == 302
     assert res["Location"].startswith("/admin/login/")
+
+
+# --- request body cap --------------------------------------------------------
+# DRF parses JSON straight from the request stream, so Django's DATA_UPLOAD_MAX_MEMORY_SIZE never
+# applies to it. Without this cap a single huge POST is read and parsed whole, which can run the
+# 640 MiB task out of memory.
+
+DEMO_START = "/api/demo/start"
+
+
+def test_oversized_body_is_refused_before_it_is_read(client, settings):
+    settings.MAX_REQUEST_BODY_BYTES = 1024
+    res = client.generic(
+        "POST", DEMO_START, data=b"{}", content_type="application/json", CONTENT_LENGTH=str(1024 * 1024 * 500)
+    )
+    assert res.status_code == 413
+    assert res.json() == {
+        "detail": "This request is too large.",
+        "code": "request_too_large",
+    }
+
+
+def test_oversized_body_gets_the_security_headers(client, settings):
+    settings.MAX_REQUEST_BODY_BYTES = 1024
+    settings.DEBUG = False
+    res = client.generic("POST", LOGIN, data=b"x" * 2048, content_type="application/json")
+    assert res.status_code == 413
+    assert "Content-Security-Policy" in res.headers
+
+
+@pytest.mark.django_db
+def test_a_body_at_the_cap_goes_through(client, settings):
+    settings.MAX_REQUEST_BODY_BYTES = 1024
+    body = b'{"email": "nobody@example.com", "password": "whatever"}'
+    res = client.generic("POST", LOGIN, data=body.ljust(1024), content_type="application/json")
+    assert res.status_code == 401  # reached the view: wrong credentials, not too large
+
+
+@pytest.mark.parametrize("length", ["", "abc", "-5"])
+def test_a_missing_or_bad_content_length_is_left_to_the_parsers(client, settings, length):
+    settings.MAX_REQUEST_BODY_BYTES = 1024
+    res = client.get(LOGIN, CONTENT_LENGTH=length)
+    assert res.status_code == 405  # reached the view (GET isn't allowed there), not refused as too large
+
+
+def test_the_cap_also_bounds_django_form_parsing():
+    from django.conf import settings
+
+    assert settings.DATA_UPLOAD_MAX_MEMORY_SIZE == settings.MAX_REQUEST_BODY_BYTES == 1024 * 1024
+
+
+def test_health_is_never_refused(client, settings):
+    settings.MAX_REQUEST_BODY_BYTES = 1
+    assert client.generic("GET", HEALTH, data=b"xx").status_code == 200
+
+
+# --- other production headers ------------------------------------------------
+
+def test_permissions_policy_and_object_src_in_production(client, settings):
+    settings.DEBUG = False
+    res = client.get(LOGIN)
+    assert res.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=(), payment=()"
+    assert "object-src 'none'" in res.headers["Content-Security-Policy"]

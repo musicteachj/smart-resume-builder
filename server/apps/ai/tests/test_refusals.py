@@ -73,7 +73,9 @@ def test_emoji_and_cjk_at_the_cap_get_the_friendly_daily_refusal_through_the_rea
     settings.DEBUG = False
     monkeypatch.setattr("apps.ai.service.improve_bullet", real_improve_bullet)  # undo the autouse stub
     text = "\U0001F600\u5c65" * 1000  # 2,000 characters, 7,000 UTF-8 bytes
-    messages = [{"role": "user", "content": f"Rewrite this resume bullet:\n\n{text}"}]
+    from apps.ai.service import _tagged
+
+    messages = [{"role": "user", "content": "Rewrite the resume bullet below.\n\n" + _tagged("bullet", text)}]
     by_bytes = input_token_bound(system=IMPROVE_BULLET, messages=messages, output_config={"effort": "low"})
     by_chars = by_bytes - (len(text.encode()) - len(text))
     attempts = [Attempt(settings.AI_MODEL_SIMPLE, 1024)]

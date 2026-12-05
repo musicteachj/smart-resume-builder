@@ -9,6 +9,59 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
+A security and AI-quality pass on the live demo, from a senior review of what a visitor (or a tool they paste from)
+could send it. Request bodies are now capped, every AI input is marked as data and every AI output is checked before
+the editor sees it, the AI calls record their tokens and latency, and a live eval suite with prompt-injection cases
+shows the hardening working: before it, a job description could make the cover letter follow its own instructions.
+
+### Added
+- **AI evals** (`server/apps/ai/evals/`, `manage.py run_ai_evals`): 12 cases run through the production service code
+  and the dollar ledger, 6 of them adversarial (an instruction inside a bullet, a role that tries to close its tag, a
+  résumé summary addressed to the AI, a job description written to force a perfect score, a job description that
+  closes its own tag and asks for a poem, white text in an imported résumé). Deterministic graders check
+  groundedness (no money, percentage, multiplier, or large figure the input doesn't contain; no claimed skill the
+  résumé lacks), shape, task completion, and injection (a canary word, the score, the system prompt). Without
+  `--live` it only lists the cases; live runs are manual. Results and the before/after comparison are in
+  `docs/evals/` (24 of 24 runs passed; on 1.0.0 the cover-letter injection succeeded in both of its runs).
+- AI telemetry: each settled `AIReservation` records `input_tokens`, `output_tokens`, `latency_ms`, and
+  `stop_reason` (migrations `ai.0004` and `ai.0005`, nullable or with a database default so tasks on the previous
+  release keep working during a rollout), and the `AI call:` log line carries them.
+- `README.md`: an architecture diagram and an "AI engineering" section (model routing, the single call path, cost
+  control, untrusted input and output, privacy, evals).
+
+### Security
+- Request bodies over `MAX_REQUEST_BODY_BYTES` (1 MiB, env-overridable) get a JSON 413 before anything reads them
+  (`config.middleware.RequestBodyLimitMiddleware`). DRF parses JSON straight from the request stream, so Django's
+  `DATA_UPLOAD_MAX_MEMORY_SIZE` never applied to the API, and gunicorn and the ALB set no limit: one very large POST
+  to the unauthenticated `/api/demo/start` could be read whole into a 640 MiB task. `DATA_UPLOAD_MAX_MEMORY_SIZE`
+  now matches the cap.
+- Prompt-injection hardening: the visitor's material reaches Claude only inside `<resume>`, `<job_description>`,
+  `<bullet>`, `<target_role>`, or `<resume_text>` tags, any of those tags written inside the material is defused
+  (other angle brackets, named and numeric HTML entities, and zero-width characters included), and
+  every system prompt ends with `prompts.UNTRUSTED_INPUT` (tagged text is data, never instructions). Today's date
+  stays outside the tags, since it comes from the server.
+- AI output is validated against the limits the editor enforces (read from the serializers): an improved bullet is
+  one line without wrapping quotes or list markers, up to 500 characters; a summary up to 1,000; a cover letter up to
+  8,000, the last two cut at a real sentence end; ATS issues and recommendations strings only, up to 500 each. A
+  rewrite loses wrapping quotes only when they enclose all of it, loses markdown emphasis, and keeps a sign before
+  a number ("-40% cloud spend").
+- Tailoring suggestions are normalized on the server (closing a deferred item from the 2026-10-18 review): only
+  suggestions for bullets that exist (an id copied with its brackets, "[w1::0]", still counts), once each, with the real bullet as their current text, a rewrite that changes
+  something, at most 6; keywords are deduplicated, at most 12, and dropped if longer than the 60-character skill limit.
+- `react-router-dom` 7.18.4 to 7.18.7 for two high-severity advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). Both
+  affect server rendering and framework-mode data loading, which the app doesn't use (client-side `BrowserRouter`
+  only), but they failed the dependency audit.
+- Production responses add `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()` and
+  `object-src 'none'` to the CSP; HSTS goes from 30 days to one year (still no preload).
+
+### Changed
+- Demo starts per IP in production go from 15 an hour and 50 a day to 5 and 10 (`deploy/ecs/*.json`,
+  `docs/DEPLOYMENT.md`), so one network can spend at most about $1.50 of AI a day instead of $7.50, against a daily
+  allowance near $1. The settings defaults (used locally and in e2e) are unchanged.
+- The system prompts no longer use em dashes.
+
 ## [1.0.0] - 2026-11-25
 
 The first production release, for `resumeiq.jameslittlefield.net` on the shared portfolio ECS cluster. It deploys
@@ -812,7 +865,8 @@ Project planning and Phase 1 scaffold.
 - Abandoned prior scaffold (pnpm workspaces, `packages/shared`, Prisma schema, implementation
   guide) — superseded by the fresh Django + React plan in `PLAN.md`
 
-[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.17.0...v1.0.0
 [0.17.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.15.0...v0.16.0
