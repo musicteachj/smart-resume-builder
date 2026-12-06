@@ -154,6 +154,27 @@ def reserve(*, amount_micros: int, feature: str, model: str, visitor_id: int | N
     return Reservation(row.id, today, amount_micros, visitor_id)
 
 
+def preflight(*, amount_micros: int, visitor_id: int | None) -> str | None:
+    """Whether a whole stretch of calls (its worst case, `amount_micros`) fits, without reserving anything.
+
+    Returns the refusal scope ("off", "visitor", "daily") or None. Checked in `reserve`'s order, but
+    stricter on purpose: the guest's spend plus the whole stretch must fit under their cap, where
+    `reserve` only needs room for the next call to start. A run must not strand a visitor halfway
+    after they have answered questions. Reads only: no rows are created or locked.
+    """
+    if amount_micros < 0:
+        raise ValueError("amount_micros must not be negative")
+    if live_ai_off():
+        return "off"
+    if visitor_id is not None:
+        spent = User.objects.filter(pk=visitor_id).values_list("demo_ai_spent_micros", flat=True).first()
+        if spent is not None and spent + amount_micros > usd_to_micros(settings.AI_VISITOR_BUDGET_USD):
+            return "visitor"
+    if room_today_micros() < amount_micros:
+        return "daily"
+    return None
+
+
 def settle(reservation: Reservation, actual_micros: int, *, how: SettledHow, telemetry: dict | None = None) -> bool:
     """Replace the reservation with what the call cost. True if this call settled it, False if it
     was already settled (a second settle does nothing). `telemetry` sets the reservation's

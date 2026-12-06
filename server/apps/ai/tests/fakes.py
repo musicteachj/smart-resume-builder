@@ -67,3 +67,44 @@ def fake(monkeypatch):
         return client
 
     return install
+
+
+class _ScriptedMessages:
+    """Serves both `messages.create` and `beta.messages.create` from one shared script."""
+
+    def __init__(self, script):
+        self._script = list(script)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        if len(self.calls) > len(self._script):
+            pytest.fail(
+                f"Anthropic call #{len(self.calls)} is beyond the script of {len(self._script)} response(s)."
+            )
+        response = self._script[len(self.calls) - 1]
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+
+class _ScriptedClient:
+    def __init__(self, script):
+        self.messages = _ScriptedMessages(script)
+        self.beta = SimpleNamespace(messages=self.messages)
+
+    def with_options(self, **_kwargs):
+        return self
+
+
+@pytest.fixture
+def fake_script(monkeypatch):
+    """`install(*responses)` returns the responses in order, one per create call (either entry point);
+    an exception instance is raised instead; a call past the end of the script fails the test."""
+
+    def install(*responses):
+        client = _ScriptedClient(responses)
+        monkeypatch.setattr(service, "_client", lambda: client)
+        return client
+
+    return install

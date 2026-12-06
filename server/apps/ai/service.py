@@ -162,16 +162,21 @@ def _settle(reservation, actual_micros: int, how: str, telemetry: dict) -> None:
         logger.error("AI ledger settle failed: reservation=%s how=%s", reservation.id, how, exc_info=True)
 
 
-def _call(client, *, model: str, effort: str, feature: str, visitor_id: int | None, **kwargs):
+def _call(
+    client, *, model: str, effort: str, feature: str, visitor_id: int | None, fallback: bool = True, **kwargs
+):
     """Reserve the worst case, send one Messages request, settle from real usage, check how it ended.
 
     Raises AIBudgetRefusedError (nothing sent) if the ledger refuses, AIRefusedError on a refusal and
     AIServiceError on any upstream error or a reply cut off at `max_tokens` (partial JSON or a
     half-sentence is never returned). No transaction is open while the model call runs.
+
+    `fallback=False` turns the server-side fallback off for this call whatever the setting says, so only
+    one attempt is reserved and sent.
     """
     params = {"model": model, "output_config": {"effort": effort, **kwargs.pop("output_config", {})}, **kwargs}
     max_tokens = params["max_tokens"]
-    fallback = _FALLBACKS.get(model) if settings.AI_SERVER_SIDE_FALLBACK else None
+    fallback = _FALLBACKS.get(model) if fallback and settings.AI_SERVER_SIDE_FALLBACK else None
     attempts = [Attempt(model, max_tokens)] + ([Attempt(fallback, max_tokens)] if fallback else [])
     bound = input_token_bound(
         system=params.get("system", ""), messages=params["messages"], output_config=params["output_config"]

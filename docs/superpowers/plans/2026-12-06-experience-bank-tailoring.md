@@ -64,8 +64,8 @@ Stage 1 doesn't depend on code, so it can run alongside Stage 2 if James prefers
 **Interfaces:**
 - Produces: `checkpoints.conninfo() -> str` (libpq conninfo built from `django.db.connection.settings_dict`, so tests hit the test database); `checkpoints.open_saver() -> ContextManager[PostgresSaver]` (one connection per use, `autocommit=True`, `prepare_threshold=0`, `row_factory=dict_row`, as LangGraph requires); `checkpoints.delete_thread(thread_id: str) -> None`.
 
-- [ ] **Step 1:** Add `langgraph` and `langgraph-checkpoint-postgres` to `requirements.in` under a `# AI workflow (tailoring)` heading, exact-pinned to the current releases; regenerate the lock; run `pip-audit -r server/requirements.txt` and expect no findings.
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 1:** Add `langgraph` and `langgraph-checkpoint-postgres` to `requirements.in` under a `# AI workflow (tailoring)` heading, exact-pinned to the current releases; regenerate the lock; run `pip-audit -r server/requirements.txt` and expect no findings.
+- [x] **Step 2: Write the failing tests**
 
 ```python
 @pytest.mark.django_db(transaction=True)
@@ -80,10 +80,10 @@ def test_saver_roundtrip_and_delete_thread():
     # assert get_state(...).values == expected; delete_thread("t1"); assert get_state(...).values == {}
 ```
 
-- [ ] **Step 3:** Run `npm run test:server -- -k tailor_checkpoints`; expect FAIL (no module / no tables).
-- [ ] **Step 4:** Implement `checkpoints.py`, and a migration whose `RunPython` calls `PostgresSaver.setup()` through `open_saver()` (reverse: no-op). This runs inside the existing `resumeiq-setup` (`migrate`) task, so deploy files don't change.
-- [ ] **Step 5:** Run the tests; expect PASS. Run the full server suite; expect PASS.
-- [ ] **Step 6: Stop** for James's review (uncommitted).
+- [x] **Step 3:** Run `npm run test:server -- -k tailor_checkpoints`; expect FAIL (no module / no tables).
+- [x] **Step 4:** Implement `checkpoints.py`, and a migration whose `RunPython` calls `PostgresSaver.setup()` through `open_saver()` (reverse: no-op). This runs inside the existing `resumeiq-setup` (`migrate`) task, so deploy files don't change.
+- [x] **Step 5:** Run the tests; expect PASS. Run the full server suite; expect PASS.
+- [x] **Step 6: Stop** for James's review (uncommitted).
 
 ### Task 2: The experience bank (`apps.bank`)
 
@@ -101,11 +101,11 @@ def test_saver_roundtrip_and_delete_thread():
   - `POST /api/bank/replace-from-resume` body `{resume_id}`: deletes every entry, then fills (`bank_replace_from_resume`)
 - Edits through PATCH set `source="edited"`.
 
-- [ ] **Step 1: Write the failing tests:** `test_entries_are_owner_scoped` (another user's entry is 404), `test_bank_entry_cap` (the 201st create is 400 with code `bank_full`; `fill`/`replace` truncate at 200), `test_fill_from_resume_copies_without_ai` (Riley's `SAMPLE_CONTENT` yields one `role` per work entry with its bullets, `source="resume"`, `source_resume` set; `service._call` is never called), `test_fill_refuses_non_empty_bank` (409 `bank_not_empty`), `test_replace_deletes_then_fills`, `test_patch_marks_edited`, `test_entries_cascade_with_user`.
-- [ ] **Step 2:** Run; expect FAIL.
-- [ ] **Step 3:** Implement the app; validation mirrors `ResumeContentSerializer` limits.
-- [ ] **Step 4:** Run; expect PASS. `npm run gen:api` in `client/`; `npm run typecheck`.
-- [ ] **Step 5:** CHANGELOG `[Unreleased]` Added: the experience bank API. **Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_entries_are_owner_scoped` (another user's entry is 404), `test_bank_entry_cap` (the 201st create is 400 with code `bank_full`; `fill`/`replace` truncate at 200), `test_fill_from_resume_copies_without_ai` (Riley's `SAMPLE_CONTENT` yields one `role` per work entry with its bullets, `source="resume"`, `source_resume` set; `service._call` is never called), `test_fill_refuses_non_empty_bank` (409 `bank_not_empty`), `test_replace_deletes_then_fills`, `test_patch_marks_edited`, `test_entries_cascade_with_user`.
+- [x] **Step 2:** Run; expect FAIL.
+- [x] **Step 3:** Implement the app; validation mirrors `ResumeContentSerializer` limits.
+- [x] **Step 4:** Run; expect PASS. `npm run gen:api` in `client/`; `npm run typecheck`.
+- [x] **Step 5:** CHANGELOG `[Unreleased]` Added: the experience bank API. **Stop** for review.
 
 ### Task 3: Per-call fallback switch, stretch preflight, and a scripted fake
 
@@ -118,9 +118,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Produces `ledger.preflight(*, amount_micros: int, visitor_id: int | None) -> str | None`: returns `"off"`, `"daily"` (when `room_today_micros() < amount_micros`), or `"visitor"` (when the guest's `demo_ai_spent_micros + amount_micros > cap`), else `None`. Reads only; reserves nothing.
 - Produces fixture `fake_script` in `fakes.py`: `install(*responses)` returns them in order, one per `messages.create`, and fails the test on an extra call.
 
-- [ ] **Step 1: Write the failing tests:** `test_call_without_fallback_reserves_one_attempt` (reserved amount equals a single-attempt `reservation_micros`; request has no `betas`/`fallbacks`), `test_preflight_daily`, `test_preflight_visitor`, `test_preflight_off`, `test_preflight_none_when_room`, `test_fake_script_orders_and_rejects_extra_call`.
-- [ ] **Step 2:** Run; expect FAIL. **Step 3:** Implement. **Step 4:** Run full server suite; expect PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_call_without_fallback_reserves_one_attempt` (reserved amount equals a single-attempt `reservation_micros`; request has no `betas`/`fallbacks`), `test_preflight_daily`, `test_preflight_visitor`, `test_preflight_off`, `test_preflight_none_when_room`, `test_fake_script_orders_and_rejects_extra_call`.
+- [x] **Step 2:** Run; expect FAIL. **Step 3:** Implement. **Step 4:** Run full server suite; expect PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 4: The five tailor model calls
 
@@ -218,8 +218,9 @@ def test_saver_roundtrip_and_delete_thread():
 
 ### Task 9: Mockups for the bank page and the tailoring page (James decides)
 
-- [ ] **Step 1:** Using the brainstorming visual companion, show James two or three mockups each of (a) the Experience bank page (entry list with kinds and provenance, edit, "Start fresh from a resume") and (b) the tailoring page (posting input, live step list, inline questions with a labeled "Sample answer" prefill and a "No, I haven't" choice, fact-check findings, the removed list, result with citations on hover and focus, Continue after a dropped stream). Follow `docs/DESIGN.md` and the `screens/2` tailor modal's visual language.
-- [ ] **Step 2: Stop** until James picks. Save the chosen mockups under `screens/6-bank/` and `screens/7-tailor/` as references (never copy their code).
+- [x] **Step 1:** Using the brainstorming visual companion, show James two or three mockups each of (a) the Experience bank page (entry list with kinds and provenance, edit, "Start fresh from a resume") and (b) the tailoring page (posting input, live step list, inline questions with a labeled "Sample answer" prefill and a "No, I haven't" choice, fact-check findings, the removed list, result with citations on hover and focus, Continue after a dropped stream). Follow `docs/DESIGN.md` and the `screens/2` tailor modal's visual language.
+- [x] **Step 2: Stop** until James picks. Save the chosen mockups under `screens/6-bank/` and `screens/7-tailor/` as references (never copy their code).
+  - Picked 2026-12-06: bank page option A (grouped list, edit in the existing `Modal`) and tailoring page option B (steps rail and working area), after two consistency passes against the real components. Decisions recorded under the frames in the saved HTML: kind filter uses TemplateGallery-style `aria-pressed` toggles (no tabs); status tints use ink text with a colored icon (warning text on its own tint fails AA); the bank's bullet editor omits "Improve with AI"; draft answers persist in `sessionStorage` with the run (the app has no leave-page guard); source popovers use Radix Popover (new dependency, same family as Dialog and DropdownMenu); `ScoreMeter` gains an optional caption; the tailoring page keeps today's PDF/DOCX posting upload; below 1024px it goes single column like the editor; new "Resumes | Experience bank" links in `AppHeader`.
 
 ### Task 10: Client: the Experience bank page
 

@@ -258,3 +258,20 @@ def test_a_long_stop_reason_is_stored_whole(fake, content):
     fake(_response(_text(ATS_JSON), stop_reason="model_context_window_exceeded"))
     real_ats_health_check(content)
     assert AIReservation.objects.get().stop_reason == "model_context_window_exceeded"
+
+
+def test_call_without_fallback_reserves_one_attempt(fake, settings):
+    settings.AI_SERVER_SIDE_FALLBACK = True  # the per-call flag wins over the setting
+    assert service._FALLBACKS.get("claude-sonnet-5-5")
+    client = fake(_response(_text("{}")))
+    messages = [{"role": "user", "content": "hi"}]
+    service._call(
+        client, model="claude-sonnet-5-5", effort="low", feature="tailor-step", visitor_id=None,
+        fallback=False, max_tokens=4000, messages=messages,
+    )
+    assert len(client.messages.calls) == 1 and not client.beta.messages.calls
+    sent = client.messages.calls[0]
+    assert "betas" not in sent and "fallbacks" not in sent
+    bound = service.input_token_bound(system="", messages=messages, output_config=sent["output_config"])
+    one_attempt = service.reservation_micros([service.Attempt("claude-sonnet-5-5", 4000)], bound)
+    assert AIReservation.objects.get().amount_micros == one_attempt

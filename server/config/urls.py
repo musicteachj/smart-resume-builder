@@ -38,6 +38,7 @@ urlpatterns = [
     path("api/auth/", include("apps.accounts.urls")),
     path("api/", include("apps.resumes.urls")),
     path("api/ai/", include("apps.ai.urls")),
+    path("api/bank/", include("apps.bank.urls")),
     path("api/demo/", include("apps.demo.urls")),
     # OpenAPI schema + docs (Orval consumes /api/schema/)
     path("api/schema/", DemoClosedSchemaView.as_view(), name="schema"),
