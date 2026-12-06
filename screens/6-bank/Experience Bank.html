@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ResumeIQ: Experience bank page (reference mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Editorial Ink tokens (client/src/index.css). Light on .win, dark on .win.dark. */
+  .win {
+    --background: #FBFAF8; --surface: #FFFFFF; --surface-variant: #F2F1EC; --foreground: #1B1B1A;
+    --muted: #55534E; --accent: #0F5132; --accent-fg: #FFFFFF; --border: #E7E5E0; --input-border: #878278;
+    --success: #15803D; --warning: #B45309; --destructive: #B42318; --scrim: rgb(27 27 26 / .5);
+  }
+  .win.dark {
+    --background: #1A1917; --surface: #232220; --surface-variant: #2C2A27; --foreground: #F5F3EE;
+    --muted: #A8A39B; --accent: #3DA572; --accent-fg: #10231A; --border: #3A3733; --input-border: #7C776E;
+    --success: #4ADE80; --warning: #F59E0B; --destructive: #F87171;
+  }
+  :root { --shadow-light: 0 1px 2px rgb(27 27 26 / .04), 0 2px 8px rgb(27 27 26 / .05); --shadow-medium: 0 4px 12px rgb(27 27 26 / .08); --shadow-heavy: 0 12px 32px rgb(27 27 26 / .12); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #E9E7E1; font-family: Inter, system-ui, sans-serif; color: #1B1B1A; font-size: 14px; line-height: 1.55; }
+  .intro { max-width: 1240px; margin: 0 auto; padding: 32px 24px 8px; }
+  .intro h1 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 30px; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .intro p, .intro li { color: #55534E; max-width: 940px; }
+  .intro p { margin: 0 0 6px; }
+  .intro ul { margin: 4px 0 0; padding-left: 18px; }
+  .sect { max-width: 1240px; margin: 48px auto 6px; padding: 0 24px; }
+  .sect h2 { font-family: Newsreader, Georgia, serif; font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  .state { max-width: 1240px; margin: 22px auto 8px; padding: 0 24px; font: 600 12px Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #55534E; }
+  .frame { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+  .ok { font-size: 13px; color: #55534E; max-width: 1240px; margin: 8px auto 0; padding: 0 24px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+  .win { background: var(--background); color: var(--foreground); border-radius: 12px; box-shadow: var(--shadow-heavy); overflow: hidden; border: 1px solid #D6D3CB; position: relative; }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i.sm { width: 14px; height: 14px; }
+  svg.i.xs { width: 12px; height: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: no-preference) { .spin { animation: spin 1s linear infinite; } }
+
+  .app-header { border-bottom: 1px solid var(--border); background: var(--background); }
+  .app-header .in { max-width: 1152px; margin: 0 auto; height: 64px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 8px; font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 20px; }
+  .nav { display: flex; gap: 4px; margin-left: 28px; height: 64px; }
+  .nav a { display: flex; align-items: center; padding: 0 10px; color: var(--muted); font-weight: 500; }
+  .nav a.active { color: var(--foreground); box-shadow: inset 0 -2px 0 var(--accent); }
+  .hdr-right { display: flex; align-items: center; gap: 16px; }
+  .usage { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 500; color: var(--muted); }
+  .round { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--background); }
+  .topbar .l { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .backbtn { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+  .topbar .t { font-size: 14px; font-weight: 600; }
+  .topbar .t span { color: var(--muted); font-weight: 400; }
+
+  .btn { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 8px; font: 600 14px Inter, sans-serif; border: 1px solid var(--border); background: var(--surface); color: var(--foreground); }
+  .btn.sm { height: 32px; padding: 0 12px; font-size: 13px; gap: 6px; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.ghost { background: transparent; border-color: transparent; }
+  .btn.dghost { background: transparent; border-color: transparent; color: var(--destructive); }
+  .btn.pressed { background: var(--surface-variant); border-color: var(--input-border); }
+  .iconbtn { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); flex: none; }
+  /* TemplateGallery-style toggle (aria-pressed) */
+  .tog { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; border: 1px solid var(--border); padding: 6px 12px; font-size: 14px; color: var(--foreground); background: var(--surface); }
+  .tog.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .tog .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-light); }
+  .h1 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 36px; letter-spacing: -0.02em; line-height: 1.15; margin: 0; }
+  .h2 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 18px; letter-spacing: -0.01em; margin: 0; }
+  .h2.xl { font-size: 24px; letter-spacing: -0.02em; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; } .xs { font-size: 12px; }
+  .kind { font: 600 11px Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .prov { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+  /* TagInput chip */
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: var(--surface-variant); font-size: 12px; color: var(--foreground); }
+  .chip.answer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--input-border); }
+  ul.b { margin: 8px 0 0; padding-left: 18px; } ul.b li { margin: 3px 0; }
+  .nested { margin-top: 12px; padding: 10px 12px; background: var(--surface-variant); border-radius: 8px; }
+  .hr { height: 1px; background: var(--border); margin: 14px 0; }
+  label.f { display: block; font-weight: 600; font-size: 13px; margin: 0 0 6px; }
+  .hint { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .input { border: 1px solid var(--input-border); border-radius: 8px; padding: 8px 12px; background: var(--surface); font-size: 14px; min-height: 38px; }
+  .input.ph { color: var(--muted); }
+  .input.focus { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  .help { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .file { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+  .file b { font-weight: 500; color: var(--foreground); border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 5px 12px; }
+
+  /* tints: token at 5 or 10 percent, ink text, colored icon (as TailorModal does) */
+  .t-warn { background: color-mix(in srgb, var(--warning) 10%, transparent); }
+  .t-warn5 { background: color-mix(in srgb, var(--warning) 5%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent); }
+  .t-err5 { background: color-mix(in srgb, var(--destructive) 5%, transparent); border: 1px solid color-mix(in srgb, var(--destructive) 30%, transparent); color: var(--destructive); }
+  .alert { border-radius: 8px; padding: 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: flex-start; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 12px 16px; font-size: 13.5px; box-shadow: var(--shadow-light); }
+
+  .scrim { position: absolute; inset: 0; background: rgb(27 27 26 / .5); }
+  .modal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 672px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-heavy); padding: 24px; }
+
+  .step { display: flex; gap: 12px; padding: 7px 0; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; margin-top: 1px; }
+  .dot.done { background: var(--surface-variant); color: var(--success); }
+  .dot.now { border: 2px solid var(--foreground); }
+  .dot.now::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
+  .dot.run { color: var(--foreground); }
+  .dot.wait { border: 1.5px dashed var(--input-border); }
+  .dot.stop { color: var(--warning); }
+  .step .n { font-weight: 600; font-size: 14px; }
+  .step .d { color: var(--muted); font-size: 12.5px; }
+  .step.wait .n { color: var(--muted); font-weight: 500; }
+  .step.cur { background: var(--surface-variant); border-radius: 8px; padding: 7px 8px; margin: 0 -8px; }
+
+  .q { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 18px 20px; box-shadow: var(--shadow-light); }
+  .qtag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 6px; color: var(--foreground); }
+  .qtag.num { background: var(--surface-variant); }
+  .sample { display: inline-flex; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--surface-variant); border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+
+  .meter { border: 1px solid var(--border); background: var(--surface-variant); border-radius: 8px; padding: 16px; }
+  .meter .big { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+  .meter .track { height: 8px; background: var(--border); border-radius: 999px; margin-top: 12px; overflow: hidden; }
+  .meter .track span { display: block; height: 100%; background: var(--success); border-radius: 999px; }
+  .finding { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .finding:first-of-type { border-top: 0; padding-top: 4px; }
+
+  .preview { background: var(--surface-variant); padding: 24px; }
+  /* The document stays light in dark mode (as in the editor). */
+  .doc { background: #FFFFFF; box-shadow: var(--shadow-medium); font-family: Georgia, "Times New Roman", serif; color: #1B1B1A; padding: 40px 48px; font-size: 12.5px; line-height: 1.45; max-width: 640px; margin: 0 auto; }
+  .doc .nm { font-size: 24px; text-align: center; font-weight: 700; }
+  .doc .hl { text-align: center; font-style: italic; margin: 2px 0 4px; }
+  .doc .ct { text-align: center; font-size: 11px; margin-bottom: 10px; }
+  .doc .sec { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; border-bottom: 1px solid #1B1B1A; padding-bottom: 2px; margin: 14px 0 6px; }
+  .doc ul { margin: 4px 0 8px; padding-left: 16px; } .doc li { margin: 3px 0; }
+  .mark { display: inline-block; font-family: Inter, sans-serif; font-size: 10px; font-weight: 600; color: #55534E; border: 1px solid #878278; border-radius: 4px; padding: 0 4px; margin-left: 3px; line-height: 14px; vertical-align: 1px; background: #FFFFFF; }
+  .mark.focus { color: #1B1B1A; box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--accent); }
+  .pop { position: absolute; background: var(--surface); color: var(--foreground); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-heavy); padding: 12px 14px; width: 320px; font-family: Inter, sans-serif; font-size: 13px; z-index: 5; }
+  .seg { display: flex; gap: 4px; } .seg i { display: block; height: 4px; flex: 1; border-radius: 999px; background: var(--border); } .seg i.d { background: var(--success); } .seg i.c { background: var(--foreground); }
+  .empty-ic { width: 56px; height: 56px; border-radius: 12px; background: var(--surface-variant); color: var(--muted); display: grid; place-items: center; margin: 0 auto; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/><path d="M19 1.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="wand" viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
+  <symbol id="vdots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></symbol>
+  <symbol id="msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h0"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h0"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h0"/></symbol>
+  <symbol id="hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h0M3 12h0M3 18h0"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></symbol>
+</svg>
+
+<div class="intro">
+  <h1>Experience bank page</h1>
+  <p>Chosen by James on 2026-12-06 (Stage 1, Task 9 of docs/superpowers/plans/2026-12-06-experience-bank-tailoring.md).
+  A visual and behavior reference only: reimplement with the app's Tailwind tokens and existing components; never copy this code.
+  The notes under each frame record design decisions.</p>
+</div>
+
+<div class="sect"><h2>Experience bank page (A)</h2></div>
+<div class="state">Desktop · light</div>
+<div class="frame"><div class="win">
+  <div class="app-header"><div class="in">
+    <div style="display:flex;align-items:center"><div class="brand"><svg class="i" style="width:22px;height:22px"><use href="#logo"/></svg>ResumeIQ</div><nav class="nav"><a>Resumes</a><a class="active">Experience bank</a></nav></div>
+    <div class="hdr-right"><span class="usage"><svg class="i sm"><use href="#wand"/></svg>3 / 10 today</span><span class="round"><svg class="i"><use href="#moon"/></svg></span><span class="round">RC</span></div>
+  </div></div>
+  <div style="max-width:1152px;margin:0 auto;padding:40px 24px 48px">
+    <div class="between">
+      <div><div class="h1">Experience bank</div><p class="small muted" style="margin:4px 0 0">22 entries. Tailoring builds each resume from these and cites them.</p></div>
+      <div class="row"><button class="btn"><svg class="i"><use href="#refresh"/></svg>Start fresh from a resume</button><button class="btn primary"><svg class="i"><use href="#plus"/></svg>Add entry</button></div>
+    </div>
+    <div class="row" role="group" aria-label="Show" style="margin:28px 0 24px;flex-wrap:wrap">
+      <span class="tog on">All <span class="count">22</span></span><span class="tog">Roles <span class="count">3</span></span><span class="tog">Projects <span class="count">4</span></span><span class="tog">Skills <span class="count">11</span></span><span class="tog">Education <span class="count">1</span></span><span class="tog">Facts <span class="count">3</span></span>
+    </div>
+    <h3 class="kind" style="margin:0 0 10px">Roles</h3>
+    <div class="card" style="padding:20px;margin-bottom:12px">
+      <div class="between"><div><div class="h2">Senior Software Engineer</div><div class="small muted">Brightwell Commerce · Portland, OR · Mar 2021 – Present</div></div><span class="iconbtn"><svg class="i"><use href="#vdots"/></svg></span></div>
+      <ul class="b">
+        <li>Led a team of five engineers through a checkout rebuild that raised conversion by 11 percent across 2 million monthly shoppers.</li>
+        <li>Cut p95 API latency from 840 ms to 390 ms by adding read replicas and caching hot catalog queries.</li>
+        <li>Moved deploys to containers, which made releases much faster.</li>
+      </ul>
+      <div class="nested">
+        <div class="between"><div><span class="kind" style="font-size:10.5px;margin-right:6px">Fact</span>Container move took release time from about 40 minutes to 6.</div><span class="iconbtn" style="width:24px;height:24px"><svg class="i sm"><use href="#vdots"/></svg></span></div>
+        <div class="prov" style="margin-top:2px;color:var(--foreground)"><svg class="i sm"><use href="#msg"/></svg>Your answer, Dec 6, while tailoring for "Platform Engineer, Northgate Logistics"</div>
+      </div>
+      <div class="hr"></div>
+      <div class="prov"><svg class="i sm"><use href="#file"/></svg>Copied from "Sample resume: Riley Chen" on Dec 6</div>
+    </div>
+    <p class="small muted" style="margin:0 0 24px">+ 2 more roles</p>
+    <h3 class="kind" style="margin:0 0 10px">Skills</h3>
+    <div class="card" style="padding:16px 20px">
+      <div class="row" style="flex-wrap:wrap;gap:6px"><span class="chip">Python</span><span class="chip">TypeScript</span><span class="chip">React</span><span class="chip">Django</span><span class="chip">PostgreSQL</span><span class="chip">AWS</span><span class="chip">System design</span><span class="chip">Technical leadership</span><span class="chip">Mentoring</span><span class="chip">Test automation</span><span class="chip answer"><svg class="i xs"><use href="#msg"/></svg>Terraform</span></div>
+      <div class="prov" style="margin-top:10px"><svg class="i sm"><use href="#msg"/></svg>Skills with a speech bubble came from your answers. Select a skill to see or edit where it came from.</div>
+    </div>
+  </div>
+</div></div>
+<p class="ok">Bank cards are not links, so they don't get the resume card's hover lift (like the Account page's cards).</p>
+
+<div class="two frame" style="margin-top:22px">
+  <div>
+    <div class="state" style="padding:0;margin:0 0 8px">Empty bank (new account)</div>
+    <div class="win" style="padding:40px 32px">
+      <div class="h1">Experience bank</div><p class="small muted" style="margin:4px 0 24px">No entries yet</p>
+      <div class="card" style="padding:56px 24px;text-align:center">
+        <div class="empty-ic"><svg class="i" style="width:24px;height:24px"><use href="#db"/></svg></div>
+        <div class="h2 xl" style="margin-top:18px">Fill your experience bank</div>
+        <p class="muted" style="max-width:380px;margin:8px auto 0">Copy in a resume you already have, then add the details and numbers that didn't fit on the page. Tailoring only uses what's here.</p>
+        <div class="row" style="justify-content:center;margin-top:24px"><button class="btn"><svg class="i"><use href="#plus"/></svg>Add entry</button><button class="btn primary"><svg class="i"><use href="#file"/></svg>Copy from a resume</button></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="state" style="padding:0;margin:0 0 8px">Editing an entry (Modal, size "lg")</div>
+    <div class="win" style="height:560px;background:var(--background)">
+      <div style="padding:40px 32px"><div class="h1">Experience bank</div></div>
+      <div class="scrim"></div>
+      <div class="modal" style="width:540px">
+        <div class="between" style="margin-bottom:14px"><div><div class="h2">Edit role</div><p class="small muted" style="margin:4px 0 0">Copied from "Sample resume: Riley Chen" on Dec 6. Saving marks it as edited by you.</p></div><span class="iconbtn"><svg class="i"><use href="#x"/></svg></span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div><label class="f">Title</label><div class="input">Software Engineer</div></div>
+          <div><label class="f">Organization</label><div class="input">Larkspur Analytics</div></div>
+          <div><label class="f">Start</label><div class="input">2018-06</div></div>
+          <div><label class="f">End<span class="hint">blank = current</span></label><div class="input">2021-02</div></div>
+        </div>
+        <div style="margin-top:12px"><label class="f">Bullets</label>
+          <div class="row" style="align-items:flex-start;margin-bottom:8px"><div class="input focus" style="flex:1">Built a reporting service in Python and React used by 1,200 customers.</div><span class="iconbtn" style="margin-top:3px"><svg class="i"><use href="#x"/></svg></span></div>
+          <div class="row" style="align-items:flex-start"><div class="input" style="flex:1">Reduced warehouse query costs by 35 percent.</div><span class="iconbtn" style="margin-top:3px"><svg class="i"><use href="#x"/></svg></span></div>
+          <button class="btn sm ghost" style="margin-top:4px"><svg class="i"><use href="#plus"/></svg>Add bullet</button>
+        </div>
+        <div class="between" style="margin-top:16px;align-items:center"><button class="btn sm dghost"><svg class="i"><use href="#trash"/></svg>Delete entry</button><div class="row"><button class="btn sm">Cancel</button><button class="btn sm primary">Save</button></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="ok">The edit dialog reuses the editor's BulletEditor without its "Improve with AI" button: the bank holds your own facts, and an AI rewrite there could slip in wording you never said.</p>
+
+<div class="state">Desktop · dark</div>
+<div class="frame"><div class="win dark">
+  <div class="app-header"><div class="in">
+    <div style="display:flex;align-items:center"><div class="brand"><svg class="i" style="width:22px;height:22px"><use href="#logo"/></svg>ResumeIQ</div><nav class="nav"><a>Resumes</a><a class="active">Experience bank</a></nav></div>
+    <div class="hdr-right"><span class="usage"><svg class="i sm"><use href="#wand"/></svg>3 / 10 today</span><span class="round"><svg class="i"><use href="#sun"/></svg></span><span class="round">RC</span></div>
+  </div></div>
+  <div style="max-width:1152px;margin:0 auto;padding:40px 24px 40px">
+    <div class="between"><div><div class="h1">Experience bank</div><p class="small muted" style="margin:4px 0 0">22 entries. Tailoring builds each resume from these and cites them.</p></div><div class="row"><button class="btn"><svg class="i"><use href="#refresh"/></svg>Start fresh from a resume</button><button class="btn primary"><svg class="i"><use href="#plus"/></svg>Add entry</button></div></div>
+    <div class="row" style="margin:28px 0 24px"><span class="tog on">All <span class="count">22</span></span><span class="tog">Roles <span class="count">3</span></span><span class="tog">Projects <span class="count">4</span></span><span class="tog">Skills <span class="count">11</span></span></div>
+    <div class="card" style="padding:20px">
+      <div class="between"><div><div class="h2">Senior Software Engineer</div><div class="small muted">Brightwell Commerce · Mar 2021 – Present</div></div><span class="iconbtn"><svg class="i"><use href="#vdots"/></svg></span></div>
+      <ul class="b"><li>Cut p95 API latency from 840 ms to 390 ms by adding read replicas and caching hot catalog queries.</li><li>Moved deploys to containers, which made releases much faster.</li></ul>
+      <div class="nested"><span class="kind" style="font-size:10.5px;margin-right:6px">Fact</span>Container move took release time from about 40 minutes to 6.<div class="prov" style="margin-top:2px;color:var(--foreground)"><svg class="i sm"><use href="#msg"/></svg>Your answer, Dec 6</div></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:14px"><span class="chip">AWS</span><span class="chip">Python</span><span class="chip answer"><svg class="i xs"><use href="#msg"/></svg>Terraform</span></div>
+    </div>
+  </div>
+</div></div>
+
+<div style="height:60px"></div>
+</body>
+</html>
