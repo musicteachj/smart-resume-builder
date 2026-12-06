@@ -30,8 +30,8 @@ class BankEntry(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bank_entries"
     )
     kind = models.CharField(max_length=10, choices=Kind.choices)
-    title = models.CharField(max_length=200)
-    organization = models.CharField(max_length=200, blank=True)
+    title = models.CharField(max_length=120)
+    organization = models.CharField(max_length=120, blank=True)
     location = models.CharField(max_length=120, blank=True)
     start_date = models.CharField(max_length=7, blank=True)  # YYYY-MM or blank
     end_date = models.CharField(max_length=7, blank=True)  # YYYY-MM or blank

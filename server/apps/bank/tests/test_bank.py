@@ -166,4 +166,71 @@ def test_fill_clamps_long_education_title(auth_client, user):
     resume = Resume.objects.create(user=user, title="T" * 100, content=content)
     r = auth_client.post(FILL, {"resume_id": str(resume.id)}, format="json")
     assert r.status_code == 201
-    assert len(r.json()[0]["title"]) == 200
+    assert len(r.json()[0]["title"]) == 120
+
+
+def test_patch_self_parent_is_refused(auth_client, user, make_entry):
+    role = make_entry(user)
+    fact = make_entry(user, kind="fact", title="f", parent=role)
+    r = auth_client.patch(f"{ENTRIES}/{fact.id}", {"parent": str(fact.id)}, format="json")
+    assert r.status_code == 400
+
+
+def test_patch_cannot_create_a_cycle(auth_client, user, make_entry):
+    a = make_entry(user, title="a")
+    b = make_entry(user, kind="fact", title="b", parent=a)
+    # a becomes a fact under its own child b: a parent must never be a fact.
+    r = auth_client.patch(f"{ENTRIES}/{a.id}", {"kind": "fact", "parent": str(b.id)}, format="json")
+    assert r.status_code == 400
+    # a cannot become a fact while b is attached to it.
+    assert auth_client.patch(f"{ENTRIES}/{a.id}", {"kind": "fact"}, format="json").status_code == 400
+    # b cannot be made a parent while it is a fact.
+    c = make_entry(user, kind="fact", title="c")
+    assert auth_client.patch(f"{ENTRIES}/{c.id}", {"parent": str(b.id)}, format="json").status_code == 400
+    a.refresh_from_db()
+    assert a.kind == "role" and a.parent_id is None
+
+
+def test_patch_locks_the_user_row(auth_client, user, make_entry):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    e = make_entry(user)
+    with CaptureQueriesContext(connection) as ctx:
+        assert auth_client.patch(f"{ENTRIES}/{e.id}", {"title": "y"}, format="json").status_code == 200
+    assert any("FOR UPDATE" in q["sql"] for q in ctx.captured_queries)
+
+
+def test_guest_delete_is_never_blocked_by_the_cap(guest, guest_client, make_entry, monkeypatch):
+    e = make_entry(guest)
+
+    def refuse(*a, **k):
+        raise AssertionError("delete must not call check_guest_write")
+
+    monkeypatch.setattr("apps.bank.views.check_guest_write", refuse)
+    assert guest_client.delete(f"{ENTRIES}/{e.id}").status_code == 204
+
+
+def test_title_and_organization_match_resume_limits(auth_client):
+    ok = {"kind": "role", "title": "t" * 120, "organization": "o" * 120}
+    assert auth_client.post(ENTRIES, ok, format="json").status_code == 201
+    for field in ("title", "organization"):
+        body = {"kind": "role", "title": "x", field: "z" * 121}
+        assert auth_client.post(ENTRIES, body, format="json").status_code == 400, field
+
+
+def test_patch_role_into_fact_under_itself_is_refused(auth_client, user, make_entry):
+    role = make_entry(user)
+    r = auth_client.patch(f"{ENTRIES}/{role.id}", {"kind": "fact", "parent": str(role.id)}, format="json")
+    assert r.status_code == 400
+    role.refresh_from_db()
+    assert role.kind == "role" and role.parent_id is None
+
+
+def test_patch_role_with_fact_child_into_fact_is_refused(auth_client, user, make_entry):
+    role = make_entry(user)
+    make_entry(user, kind="fact", title="f", parent=role)
+    r = auth_client.patch(f"{ENTRIES}/{role.id}", {"kind": "fact"}, format="json")
+    assert r.status_code == 400
+    role.refresh_from_db()
+    assert role.kind == "role"

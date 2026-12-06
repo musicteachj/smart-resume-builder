@@ -10,6 +10,9 @@ def create_checkpoint_tables(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
+    # LangGraph's setup uses CREATE INDEX CONCURRENTLY, which cannot run inside a transaction.
+    atomic = False
+
     dependencies = [
         ('ai', '0005_widen_stop_reason'),
     ]

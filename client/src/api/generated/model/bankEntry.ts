@@ -11,9 +11,9 @@ import type { BankEntrySourceEnum } from './bankEntrySourceEnum';
 export interface BankEntry {
   readonly id: string;
   kind: BankEntryKindEnum;
-  /** @maxLength 200 */
+  /** @maxLength 120 */
   title: string;
-  /** @maxLength 200 */
+  /** @maxLength 120 */
   organization?: string;
   /** @maxLength 120 */
   location?: string;

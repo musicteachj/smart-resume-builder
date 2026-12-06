@@ -21,8 +21,8 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ('kind', models.CharField(choices=[('role', 'Role'), ('project', 'Project'), ('skill', 'Skill'), ('education', 'Education'), ('fact', 'Fact')], max_length=10)),
-                ('title', models.CharField(max_length=200)),
-                ('organization', models.CharField(blank=True, max_length=200)),
+                ('title', models.CharField(max_length=120)),
+                ('organization', models.CharField(blank=True, max_length=120)),
                 ('location', models.CharField(blank=True, max_length=120)),
                 ('start_date', models.CharField(blank=True, max_length=7)),
                 ('end_date', models.CharField(blank=True, max_length=7)),

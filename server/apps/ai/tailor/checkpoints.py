@@ -14,6 +14,13 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
 
+# libpq options Django's OPTIONS may carry that the saver's own connection must honor too.
+_LIBPQ_OPTIONS = (
+    "connect_timeout", "sslmode", "sslrootcert", "sslcert", "sslkey",
+    "target_session_attrs", "options", "application_name",
+)
+
+
 def conninfo() -> str:
     settings = connection.settings_dict
     return make_conninfo(
@@ -22,7 +29,7 @@ def conninfo() -> str:
         password=settings.get("PASSWORD") or None,
         host=settings.get("HOST") or None,
         port=settings.get("PORT") or None,
-        **{k: v for k, v in (settings.get("OPTIONS") or {}).items() if k in ("sslmode", "sslrootcert")},
+        **{k: v for k, v in (settings.get("OPTIONS") or {}).items() if k in _LIBPQ_OPTIONS},
     )
 
 

@@ -237,6 +237,12 @@ DATABASES = {
 DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 5
 
 
+# LangGraph pulls in LangSmith, which turns tracing on from environment variables alone and would
+# send resume text to a third party. Force it off, overriding whatever the environment says.
+for _tracing_var in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+    os.environ[_tracing_var] = "false"
+
+
 # Password validation
 
 AUTH_PASSWORD_VALIDATORS = [
