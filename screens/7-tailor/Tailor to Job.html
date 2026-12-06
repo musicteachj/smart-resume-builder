@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ResumeIQ: Tailoring page (reference mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Editorial Ink tokens (client/src/index.css). Light on .win, dark on .win.dark. */
+  .win {
+    --background: #FBFAF8; --surface: #FFFFFF; --surface-variant: #F2F1EC; --foreground: #1B1B1A;
+    --muted: #55534E; --accent: #0F5132; --accent-fg: #FFFFFF; --border: #E7E5E0; --input-border: #878278;
+    --success: #15803D; --warning: #B45309; --destructive: #B42318; --scrim: rgb(27 27 26 / .5);
+  }
+  .win.dark {
+    --background: #1A1917; --surface: #232220; --surface-variant: #2C2A27; --foreground: #F5F3EE;
+    --muted: #A8A39B; --accent: #3DA572; --accent-fg: #10231A; --border: #3A3733; --input-border: #7C776E;
+    --success: #4ADE80; --warning: #F59E0B; --destructive: #F87171;
+  }
+  :root { --shadow-light: 0 1px 2px rgb(27 27 26 / .04), 0 2px 8px rgb(27 27 26 / .05); --shadow-medium: 0 4px 12px rgb(27 27 26 / .08); --shadow-heavy: 0 12px 32px rgb(27 27 26 / .12); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #E9E7E1; font-family: Inter, system-ui, sans-serif; color: #1B1B1A; font-size: 14px; line-height: 1.55; }
+  .intro { max-width: 1240px; margin: 0 auto; padding: 32px 24px 8px; }
+  .intro h1 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 30px; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .intro p, .intro li { color: #55534E; max-width: 940px; }
+  .intro p { margin: 0 0 6px; }
+  .intro ul { margin: 4px 0 0; padding-left: 18px; }
+  .sect { max-width: 1240px; margin: 48px auto 6px; padding: 0 24px; }
+  .sect h2 { font-family: Newsreader, Georgia, serif; font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  .state { max-width: 1240px; margin: 22px auto 8px; padding: 0 24px; font: 600 12px Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #55534E; }
+  .frame { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+  .ok { font-size: 13px; color: #55534E; max-width: 1240px; margin: 8px auto 0; padding: 0 24px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+  .win { background: var(--background); color: var(--foreground); border-radius: 12px; box-shadow: var(--shadow-heavy); overflow: hidden; border: 1px solid #D6D3CB; position: relative; }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i.sm { width: 14px; height: 14px; }
+  svg.i.xs { width: 12px; height: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: no-preference) { .spin { animation: spin 1s linear infinite; } }
+
+  .app-header { border-bottom: 1px solid var(--border); background: var(--background); }
+  .app-header .in { max-width: 1152px; margin: 0 auto; height: 64px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 8px; font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 20px; }
+  .nav { display: flex; gap: 4px; margin-left: 28px; height: 64px; }
+  .nav a { display: flex; align-items: center; padding: 0 10px; color: var(--muted); font-weight: 500; }
+  .nav a.active { color: var(--foreground); box-shadow: inset 0 -2px 0 var(--accent); }
+  .hdr-right { display: flex; align-items: center; gap: 16px; }
+  .usage { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 500; color: var(--muted); }
+  .round { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--background); }
+  .topbar .l { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .backbtn { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+  .topbar .t { font-size: 14px; font-weight: 600; }
+  .topbar .t span { color: var(--muted); font-weight: 400; }
+
+  .btn { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 8px; font: 600 14px Inter, sans-serif; border: 1px solid var(--border); background: var(--surface); color: var(--foreground); }
+  .btn.sm { height: 32px; padding: 0 12px; font-size: 13px; gap: 6px; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.ghost { background: transparent; border-color: transparent; }
+  .btn.dghost { background: transparent; border-color: transparent; color: var(--destructive); }
+  .btn.pressed { background: var(--surface-variant); border-color: var(--input-border); }
+  .iconbtn { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); flex: none; }
+  /* TemplateGallery-style toggle (aria-pressed) */
+  .tog { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; border: 1px solid var(--border); padding: 6px 12px; font-size: 14px; color: var(--foreground); background: var(--surface); }
+  .tog.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .tog .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-light); }
+  .h1 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 36px; letter-spacing: -0.02em; line-height: 1.15; margin: 0; }
+  .h2 { font-family: Newsreader, Georgia, serif; font-weight: 600; font-size: 18px; letter-spacing: -0.01em; margin: 0; }
+  .h2.xl { font-size: 24px; letter-spacing: -0.02em; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; } .xs { font-size: 12px; }
+  .kind { font: 600 11px Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .prov { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+  /* TagInput chip */
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: var(--surface-variant); font-size: 12px; color: var(--foreground); }
+  .chip.answer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--input-border); }
+  ul.b { margin: 8px 0 0; padding-left: 18px; } ul.b li { margin: 3px 0; }
+  .nested { margin-top: 12px; padding: 10px 12px; background: var(--surface-variant); border-radius: 8px; }
+  .hr { height: 1px; background: var(--border); margin: 14px 0; }
+  label.f { display: block; font-weight: 600; font-size: 13px; margin: 0 0 6px; }
+  .hint { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .input { border: 1px solid var(--input-border); border-radius: 8px; padding: 8px 12px; background: var(--surface); font-size: 14px; min-height: 38px; }
+  .input.ph { color: var(--muted); }
+  .input.focus { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  .help { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .file { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+  .file b { font-weight: 500; color: var(--foreground); border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 5px 12px; }
+
+  /* tints: token at 5 or 10 percent, ink text, colored icon (as TailorModal does) */
+  .t-warn { background: color-mix(in srgb, var(--warning) 10%, transparent); }
+  .t-warn5 { background: color-mix(in srgb, var(--warning) 5%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent); }
+  .t-err5 { background: color-mix(in srgb, var(--destructive) 5%, transparent); border: 1px solid color-mix(in srgb, var(--destructive) 30%, transparent); color: var(--destructive); }
+  .alert { border-radius: 8px; padding: 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: flex-start; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 12px 16px; font-size: 13.5px; box-shadow: var(--shadow-light); }
+
+  .scrim { position: absolute; inset: 0; background: rgb(27 27 26 / .5); }
+  .modal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 672px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-heavy); padding: 24px; }
+
+  .step { display: flex; gap: 12px; padding: 7px 0; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; margin-top: 1px; }
+  .dot.done { background: var(--surface-variant); color: var(--success); }
+  .dot.now { border: 2px solid var(--foreground); }
+  .dot.now::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
+  .dot.run { color: var(--foreground); }
+  .dot.wait { border: 1.5px dashed var(--input-border); }
+  .dot.stop { color: var(--warning); }
+  .step .n { font-weight: 600; font-size: 14px; }
+  .step .d { color: var(--muted); font-size: 12.5px; }
+  .step.wait .n { color: var(--muted); font-weight: 500; }
+  .step.cur { background: var(--surface-variant); border-radius: 8px; padding: 7px 8px; margin: 0 -8px; }
+
+  .q { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 18px 20px; box-shadow: var(--shadow-light); }
+  .qtag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 6px; color: var(--foreground); }
+  .qtag.num { background: var(--surface-variant); }
+  .sample { display: inline-flex; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--surface-variant); border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+
+  .meter { border: 1px solid var(--border); background: var(--surface-variant); border-radius: 8px; padding: 16px; }
+  .meter .big { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+  .meter .track { height: 8px; background: var(--border); border-radius: 999px; margin-top: 12px; overflow: hidden; }
+  .meter .track span { display: block; height: 100%; background: var(--success); border-radius: 999px; }
+  .finding { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .finding:first-of-type { border-top: 0; padding-top: 4px; }
+
+  .preview { background: var(--surface-variant); padding: 24px; }
+  /* The document stays light in dark mode (as in the editor). */
+  .doc { background: #FFFFFF; box-shadow: var(--shadow-medium); font-family: Georgia, "Times New Roman", serif; color: #1B1B1A; padding: 40px 48px; font-size: 12.5px; line-height: 1.45; max-width: 640px; margin: 0 auto; }
+  .doc .nm { font-size: 24px; text-align: center; font-weight: 700; }
+  .doc .hl { text-align: center; font-style: italic; margin: 2px 0 4px; }
+  .doc .ct { text-align: center; font-size: 11px; margin-bottom: 10px; }
+  .doc .sec { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; border-bottom: 1px solid #1B1B1A; padding-bottom: 2px; margin: 14px 0 6px; }
+  .doc ul { margin: 4px 0 8px; padding-left: 16px; } .doc li { margin: 3px 0; }
+  .mark { display: inline-block; font-family: Inter, sans-serif; font-size: 10px; font-weight: 600; color: #55534E; border: 1px solid #878278; border-radius: 4px; padding: 0 4px; margin-left: 3px; line-height: 14px; vertical-align: 1px; background: #FFFFFF; }
+  .mark.focus { color: #1B1B1A; box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--accent); }
+  .pop { position: absolute; background: var(--surface); color: var(--foreground); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-heavy); padding: 12px 14px; width: 320px; font-family: Inter, sans-serif; font-size: 13px; z-index: 5; }
+  .seg { display: flex; gap: 4px; } .seg i { display: block; height: 4px; flex: 1; border-radius: 999px; background: var(--border); } .seg i.d { background: var(--success); } .seg i.c { background: var(--foreground); }
+  .empty-ic { width: 56px; height: 56px; border-radius: 12px; background: var(--surface-variant); color: var(--muted); display: grid; place-items: center; margin: 0 auto; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/><path d="M19 1.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="wand" viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
+  <symbol id="vdots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></symbol>
+  <symbol id="msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h0"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h0"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h0"/></symbol>
+  <symbol id="hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h0M3 12h0M3 18h0"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></symbol>
+</svg>
+
+<div class="intro">
+  <h1>Tailoring page (Tailor to job description)</h1>
+  <p>Chosen by James on 2026-12-06 (Stage 1, Task 9 of docs/superpowers/plans/2026-12-06-experience-bank-tailoring.md).
+  A visual and behavior reference only: reimplement with the app's Tailwind tokens and existing components; never copy this code.
+  The notes under each frame record design decisions.</p>
+</div>
+
+<div class="sect"><h2>Tailoring page (B)</h2></div>
+<div class="state">Desktop · start (bank has nothing from this resume yet)</div>
+<div class="frame"><div class="win">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description <span>· Platform resume draft</span></div></div><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button></div>
+  <div style="display:grid;grid-template-columns:300px 1fr;min-height:520px">
+    <aside style="border-right:1px solid var(--border);padding:24px 20px">
+      <div class="h2" style="margin-bottom:4px">How it works</div>
+      <p class="small muted" style="margin:0 0 12px">Six steps. It stops to ask you instead of guessing.</p>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Pick experience</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Find gaps</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Your answers</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Write</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Fact-check</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Score</div></div>
+    </aside>
+    <main style="padding:28px 36px;max-width:780px">
+      <div class="h2 xl">Tailor to job description</div>
+      <p class="small muted" style="margin:4px 0 16px">We'll build a new resume from your experience bank. Every line cites the entry it came from, and anything the bank can't back up is asked, not invented.</p>
+      <div class="notice" style="margin-bottom:18px"><svg class="i" style="color:var(--muted);margin-top:2px"><use href="#info"/></svg><div style="flex:1">Your experience bank has nothing from this resume yet, so tailoring would only use your other entries.<div class="row" style="margin-top:8px"><button class="btn sm">Start fresh from this resume</button><span class="xs muted">Replaces your bank, after you confirm.</span></div></div></div>
+      <div class="file"><b>Choose file</b>PDF or DOCX</div>
+      <div class="xs muted" style="text-align:center;margin:10px 0">or paste below</div>
+      <label class="f">Job posting</label>
+      <div class="input ph" style="min-height:150px">Paste the full job posting here...</div>
+      <div class="between" style="margin-top:16px;align-items:center"><span class="xs muted">Uses 1 of your daily AI credits for the whole run.</span><button class="btn primary">Start tailoring</button></div>
+    </main>
+  </div>
+</div></div>
+
+<div class="state">Desktop · a step running</div>
+<div class="frame"><div class="win">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description <span>· Sample resume: Riley Chen</span></div></div><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button></div>
+  <div style="display:grid;grid-template-columns:300px 1fr;min-height:330px">
+    <aside style="border-right:1px solid var(--border);padding:24px 20px">
+      <div class="kind" style="margin-bottom:4px">Job posting</div><div class="small" style="font-weight:600;margin-bottom:14px">Platform Engineer, Northgate Logistics</div>
+      <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Pick experience</div><div class="d">12 of 22 entries fit</div></div></div>
+      <div class="step cur"><span class="dot run"><svg class="i spin"><use href="#loader"/></svg></span><div><div class="n">Find gaps</div><div class="d">Comparing the posting with your bank</div></div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Your answers</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Write</div></div>
+    </aside>
+    <main style="padding:28px 36px">
+      <div class="h2 xl">Working on it</div>
+      <p class="small muted" style="margin:4px 0 0">Steps appear on the left as they finish (and are announced to screen readers). You can leave this page; the run picks up where it stopped.</p>
+    </main>
+  </div>
+</div></div>
+
+<div class="state">Desktop · paused on questions</div>
+<div class="frame"><div class="win">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description <span>· Sample resume: Riley Chen</span></div></div><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button></div>
+  <div style="display:grid;grid-template-columns:300px 1fr;min-height:540px">
+    <aside style="border-right:1px solid var(--border);padding:24px 20px">
+      <div class="kind" style="margin-bottom:4px">Job posting</div><div class="small" style="font-weight:600">Platform Engineer, Northgate Logistics</div><div class="xs muted" style="margin-bottom:14px">Pasted Dec 6 · <span style="text-decoration:underline">View</span></div>
+      <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Pick experience</div><div class="d">12 of 22 entries fit</div></div></div>
+      <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Find gaps</div><div class="d">1 gap, 1 missing number</div></div></div>
+      <div class="step cur"><span class="dot now"></span><div><div class="n">Your answers</div><div class="d">Waiting for you</div></div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Write</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Fact-check</div></div>
+      <div class="step wait"><span class="dot wait"></span><div class="n">Score</div></div>
+    </aside>
+    <main style="padding:28px 36px;max-width:780px">
+      <div class="h2 xl">Two questions before writing</div>
+      <p class="small muted" style="margin:4px 0 18px">Your answers are saved to your experience bank, so you won't be asked again.</p>
+      <div class="q" style="margin-bottom:12px">
+        <div class="between"><span class="qtag t-warn"><svg class="i sm" style="color:var(--warning)"><use href="#help"/></svg>Gap · Terraform</span><span class="xs muted">1 of 2</span></div>
+        <div style="font-weight:600;margin:8px 0 10px">This role asks for Terraform. Have you used it? Where, and for what?</div>
+        <div class="row" role="radiogroup" style="margin-bottom:12px"><span class="tog on">Yes, I have</span><span class="tog">No, I haven't</span></div>
+        <label class="f">Where and how<span class="sample">Sample answer</span></label>
+        <div class="input" style="min-height:62px">At Brightwell I wrote the Terraform modules for our staging and production read replicas, about 30 resources.</div>
+        <div class="help">A sample answer for the demo. Edit it, or replace it with your own.</div>
+      </div>
+      <div class="q">
+        <div class="between"><span class="qtag num"><svg class="i sm"><use href="#hash"/></svg>Missing number</span><span class="xs muted">2 of 2</span></div>
+        <div style="font-weight:600;margin:8px 0 2px">"Moved deploys to containers, which made releases much faster." How much faster?</div>
+        <div class="small muted" style="margin-bottom:10px">From: Senior Software Engineer, Brightwell Commerce</div>
+        <div class="row" style="margin-bottom:12px"><span class="tog on">I know the number</span><span class="tog">I don't know it</span></div>
+        <label class="f">The number<span class="sample">Sample answer</span></label>
+        <div class="input">Release time went from about 40 minutes to 6.</div>
+      </div>
+      <div class="between" style="margin-top:20px;align-items:center"><span class="xs muted">Continuing doesn't use another AI credit.</span><button class="btn primary">Continue tailoring</button></div>
+    </main>
+  </div>
+</div></div>
+<p class="ok">Typed answers are kept in the browser session with the run, so going back to the editor and returning doesn't lose them (the app has no leave-page guard to reuse).</p>
+
+<div class="state">Desktop · done, light, "Show sources" on</div>
+<div class="frame"><div class="win">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description <span>· Sample resume: Riley Chen</span></div></div><div class="row"><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button><button class="btn sm primary"><svg class="i"><use href="#ext"/></svg>Open tailored resume</button></div></div>
+  <div style="display:grid;grid-template-columns:300px 1fr;min-height:560px">
+    <aside style="border-right:1px solid var(--border);padding:20px">
+      <div class="meter"><div class="between" style="align-items:center"><div class="row" style="align-items:baseline;gap:6px"><span class="big">82</span><span class="small muted">/ 100</span></div><span class="row small" style="color:var(--success);font-weight:600;gap:6px"><svg class="i"><use href="#checkc"/></svg>Strong</span></div><div class="track"><span style="width:82%"></span></div><p class="xs muted" style="margin:8px 0 0">Match with the posting: under 50 needs work · 50–74 good · 75+ strong.</p></div>
+      <div style="margin-top:14px">
+        <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Pick experience</div><div class="d">12 of 22 entries</div></div></div>
+        <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Find gaps</div><div class="d">2 answered, saved to your bank</div></div></div>
+        <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Write</div><div class="d">2 drafts</div></div></div>
+        <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Fact-check</div><div class="d">1 fixed, 1 removed</div></div></div>
+        <div class="step"><span class="dot done"><svg class="i sm"><use href="#check"/></svg></span><div><div class="n">Score</div><div class="d">82, strong</div></div></div>
+      </div>
+      <div class="hr"></div>
+      <div class="kind" style="margin-bottom:6px">Fact-check</div>
+      <div class="finding"><svg class="i" style="color:var(--success)"><use href="#checkc"/></svg><div><b>Fixed:</b> "team of eight" now says five, matching your bank.</div></div>
+      <div class="finding"><svg class="i" style="color:var(--warning)"><use href="#minus"/></svg><div><b>Removed, couldn't verify:</b> "Owned on-call for 30 production services." <span style="text-decoration:underline">Add it to your bank</span> if it's true.</div></div>
+    </aside>
+    <section class="preview" style="position:relative">
+      <div class="between" style="max-width:640px;margin:0 auto 12px;align-items:center"><span class="small muted">Saved as "Tailored: Platform Engineer" when you open it.</span><button class="btn sm pressed"><svg class="i"><use href="#hash"/></svg>Show sources</button></div>
+      <div class="doc">
+        <div class="nm">Riley Chen</div><div class="hl">Platform Engineer</div><div class="ct">Portland, OR · riley.chen@example.com · 555-0142</div>
+        <div class="sec">Experience</div>
+        <div><b>Senior Software Engineer</b>, Brightwell Commerce <span style="float:right">Mar 2021 – Present</span></div>
+        <ul>
+          <li>Cut release time from about 40 minutes to 6 by moving deploys to containers.<span class="mark">1</span><span class="mark focus">2</span></li>
+          <li>Wrote the Terraform modules for staging and production read replicas, about 30 resources.<span class="mark">3</span></li>
+          <li>Cut p95 API latency from 840 ms to 390 ms with read replicas and caching of hot catalog queries.<span class="mark">1</span></li>
+          <li>Led a team of five engineers through a checkout rebuild that raised conversion by 11 percent.<span class="mark">1</span></li>
+        </ul>
+        <div class="sec">Skills</div><div>AWS<span class="mark">4</span>, Terraform<span class="mark">3</span>, Python<span class="mark">4</span>, PostgreSQL<span class="mark">4</span></div>
+      </div>
+      <div class="pop" style="top:150px;left:calc(50% + 120px)"><div class="kind" style="margin-bottom:6px">Source 2</div><div class="row" style="align-items:flex-start"><svg class="i sm" style="margin-top:3px"><use href="#msg"/></svg><div><b>Fact, your answer on Dec 6</b><div class="muted">"Release time went from about 40 minutes to 6."</div><div class="xs" style="margin-top:4px;text-decoration:underline">Open in experience bank</div></div></div></div>
+    </section>
+  </div>
+</div></div>
+<p class="ok">The source popover would be a new component (no popover exists today). Recommend Radix Popover, the same family as the app's Dialog and DropdownMenu, so focus and Esc behave the same.</p>
+
+<div class="state">Desktop · done, dark (the document stays light, as in the editor)</div>
+<div class="frame"><div class="win dark">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description <span>· Sample resume: Riley Chen</span></div></div><div class="row"><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button><button class="btn sm primary"><svg class="i"><use href="#ext"/></svg>Open tailored resume</button></div></div>
+  <div style="display:grid;grid-template-columns:300px 1fr;min-height:420px">
+    <aside style="border-right:1px solid var(--border);padding:20px">
+      <div class="meter"><div class="between" style="align-items:center"><div class="row" style="align-items:baseline;gap:6px"><span class="big">82</span><span class="small muted">/ 100</span></div><span class="row small" style="color:var(--success);font-weight:600;gap:6px"><svg class="i"><use href="#checkc"/></svg>Strong</span></div><div class="track"><span style="width:82%"></span></div></div>
+      <div class="hr"></div>
+      <div class="kind" style="margin-bottom:6px">Fact-check</div>
+      <div class="finding"><svg class="i" style="color:var(--success)"><use href="#checkc"/></svg><div><b>Fixed:</b> "team of eight" now says five.</div></div>
+      <div class="finding"><svg class="i" style="color:var(--warning)"><use href="#minus"/></svg><div><b>Removed, couldn't verify:</b> "Owned on-call for 30 production services."</div></div>
+      <div class="q" style="margin-top:12px;padding:12px 14px"><span class="qtag t-warn"><svg class="i sm" style="color:var(--warning)"><use href="#help"/></svg>Gap · Terraform</span><div class="small" style="margin-top:6px">Tag shown in dark for contrast check.</div></div>
+    </aside>
+    <section class="preview"><div class="doc" style="padding:28px 40px"><div class="nm">Riley Chen</div><div class="hl">Platform Engineer</div><div class="sec">Experience</div><ul><li>Cut release time from about 40 minutes to 6 by moving deploys to containers.<span class="mark">1</span><span class="mark">2</span></li><li>Wrote the Terraform modules for staging and production read replicas.<span class="mark">3</span></li></ul></div></section>
+  </div>
+</div></div>
+
+<div class="two frame" style="margin-top:22px">
+  <div>
+    <div class="state" style="padding:0;margin:0 0 8px">Connection dropped mid-run</div>
+    <div class="win" style="padding:24px 28px">
+      <div class="alert t-warn5"><svg class="i" style="color:var(--warning);margin-top:2px"><use href="#alert"/></svg><div><b>The connection dropped while writing.</b> Your answers and the finished steps are saved. Picking up where it stopped doesn't use another AI credit.</div></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn primary"><svg class="i"><use href="#refresh"/></svg>Continue</button></div>
+      <div class="step cur" style="margin:16px 0 0"><span class="dot stop"><svg class="i"><use href="#alert"/></svg></span><div><div class="n">Write</div><div class="d">Interrupted</div></div></div>
+    </div>
+  </div>
+  <div>
+    <div class="state" style="padding:0;margin:0 0 8px">Budget used up at a pause (server copy, existing alert box)</div>
+    <div class="win" style="padding:24px 28px">
+      <p role="alert" class="alert t-err5" style="margin:0">Today's demo AI budget is used up. Your answers are already saved in your experience bank, so you can finish this run tomorrow.</p>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn">Back to the editor</button></div>
+      <p class="xs muted" style="margin:14px 0 0">Same box the AI modals use for refusals today; the text comes from the server, like every other AI refusal.</p>
+    </div>
+  </div>
+</div>
+
+<div class="state">Tablet (820px) · below 1024px it goes single column, like the editor</div>
+<div class="frame"><div class="win" style="width:820px;margin:0 auto">
+  <div class="topbar"><div class="l"><span class="backbtn"><svg class="i"><use href="#back"/></svg></span><div class="t">Tailor to job description</div></div><button class="btn sm"><svg class="i"><use href="#list"/></svg>Experience bank</button></div>
+  <div style="padding:16px 24px;border-bottom:1px solid var(--border)">
+    <div class="between" style="align-items:center;margin-bottom:8px"><div class="small"><b>Step 3 of 6: Your answers</b> <span class="muted">· picked 12 of 22 entries, found 1 gap and 1 missing number</span></div><button class="btn sm ghost">All steps<svg class="i sm"><use href="#chev"/></svg></button></div>
+    <div class="seg"><i class="d"></i><i class="d"></i><i class="c"></i><i></i><i></i><i></i></div>
+  </div>
+  <main style="padding:24px">
+    <div class="h2 xl">Two questions before writing</div>
+    <p class="small muted" style="margin:4px 0 16px">Your answers are saved to your experience bank.</p>
+    <div class="q"><span class="qtag t-warn"><svg class="i sm" style="color:var(--warning)"><use href="#help"/></svg>Gap · Terraform</span><div style="font-weight:600;margin:8px 0 10px">This role asks for Terraform. Have you used it? Where, and for what?</div><div class="row"><span class="tog on">Yes, I have</span><span class="tog">No, I haven't</span></div></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px"><button class="btn primary">Continue tailoring</button></div>
+  </main>
+</div></div>
+<div style="height:60px"></div>
+</body>
+</html>
