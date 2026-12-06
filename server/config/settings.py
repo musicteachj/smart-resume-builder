@@ -461,6 +461,36 @@ def _env_int(name: str, default: str, *, minimum: int) -> int:
     return value
 
 
+_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _env_effort(name: str, default: str) -> str:
+    raw = (os.environ.get(name) or default).strip().lower()
+    if raw not in _EFFORT_LEVELS:
+        raise ImproperlyConfigured(f"{name} must be one of {', '.join(_EFFORT_LEVELS)}, got {raw!r}")
+    return raw
+
+
+# The tailoring workflow's model calls (apps/ai/tailor/calls.py): Haiku selects, finds gaps, and scores; Sonnet
+# rewrites and fact-checks. Each step's reply cap (thinking counts toward it) and effort, overridable per step, for
+# example TAILOR_MAX_TOKENS_REWRITE or TAILOR_EFFORT_FACT_CHECK. A tight cap keeps each step's reservation small.
+_TAILOR_STEPS = {
+    "select": (1500, "low"),
+    "gaps": (2000, "low"),
+    "rewrite": (5000, "medium"),
+    "fact_check": (2500, "low"),
+    "score": (1000, "low"),
+}
+TAILOR_MAX_TOKENS = {
+    step: _env_int(f"TAILOR_MAX_TOKENS_{step.upper()}", str(tokens), minimum=256)
+    for step, (tokens, _effort) in _TAILOR_STEPS.items()
+}
+TAILOR_EFFORT = {
+    step: _env_effort(f"TAILOR_EFFORT_{step.upper()}", effort) for step, (_tokens, effort) in _TAILOR_STEPS.items()
+}
+# The most bank text sent in one call, in characters: whole entries are dropped from the end past it.
+TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "24000", minimum=2000)
+
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.
 REFRESH_REUSE_GRACE_SECONDS = _env_int("REFRESH_REUSE_GRACE_SECONDS", "30", minimum=0)

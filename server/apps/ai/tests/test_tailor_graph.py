@@ -1,0 +1,502 @@
+"""The tailoring graph (in-memory checkpointer, the five calls monkeypatched): routing, pauses, the rewrite loop,
+claim removal, step summaries, and the per-stretch cost table. No model is called and no database is touched."""
+
+import uuid
+
+import pytest
+from django.conf import settings
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from apps.ai import pricing
+from apps.ai.tailor import calls, graph, stretch
+
+ROLE = "11111111-1111-4111-8111-111111111111"
+OLD_ROLE = "22222222-2222-4222-8222-222222222222"
+PROJECT = "33333333-3333-4333-8333-333333333333"
+SKILL = "44444444-4444-4444-8444-444444444444"
+FACT = "55555555-5555-4555-8555-555555555555"
+OTHER_FACT = "66666666-6666-4666-8666-666666666666"
+NEW = "77777777-7777-4777-8777-777777777777"
+
+POSTING = "Platform Engineer at Zephyrcorp. Must have Terraform and Python."
+VISITOR = 42
+
+
+def _entry(id, kind, title, **kw):
+    return {
+        "id": id, "kind": kind, "title": title, "organization": kw.get("organization", ""),
+        "location": kw.get("location", ""), "start_date": kw.get("start_date", ""),
+        "end_date": kw.get("end_date", ""), "bullets": kw.get("bullets", []), "detail": kw.get("detail", ""),
+        "tags": kw.get("tags", []), "parent_id": kw.get("parent_id"),
+    }
+
+
+def _bank():
+    return [
+        _entry(ROLE, "role", "Backend Engineer", organization="Northwind", start_date="2022-03",
+               bullets=["Built billing APIs in Python.", "Cut deploy time."]),
+        _entry(OLD_ROLE, "role", "Support Engineer", organization="Larkspur", start_date="2019-06",
+               end_date="2022-02", bullets=["Answered tickets."]),
+        _entry(PROJECT, "project", "Deploy bot", detail="A Slack bot that ran deploys."),
+        _entry(SKILL, "skill", "Python"),
+        _entry(FACT, "fact", "deploy time", detail="Deploys went from 40 to 12 minutes.", parent_id=ROLE),
+        _entry(OTHER_FACT, "fact", "tickets", detail="About 30 tickets a day.", parent_id=OLD_ROLE),
+    ]
+
+
+def _bullet(text, *ids):
+    return {"text": text, "entry_ids": list(ids) or [ROLE]}
+
+
+def _draft(summary="Backend engineer who ships Python services.", bullets=None, skills=None):
+    if bullets is None:
+        bullets = ["Built billing APIs in Python.", "Cut deploy time from 40 to 12 minutes."]
+    skills = ["Python"] if skills is None else skills
+    return {
+        "summary": summary,
+        "roles": [{"entry_id": ROLE, "bullets": [_bullet(b) for b in bullets]}] if bullets else [],
+        "skills": [_bullet(s, SKILL) for s in skills],
+    }
+
+
+def _question(topic="terraform", kind="gap", entry_id=None):
+    return {"id": uuid.uuid4().hex[:12], "kind": kind, "topic": topic, "entry_id": entry_id,
+            "text": f"Have you used {topic}?"}
+
+
+def _finding(claim, problem="untraceable", entry_id=None, question=None):
+    return {"claim": claim, "problem": problem, "entry_id": entry_id, "question": question}
+
+
+class Calls:
+    """Scripted stand-ins for the five calls. Each list is consumed one reply per call; the last reply repeats."""
+
+    def __init__(self, monkeypatch, *, selected=(ROLE, SKILL), questions=(), drafts=None, findings=None,
+                 scores=None):
+        self.log = []
+        self.selected = list(selected)
+        self.questions = list(questions)
+        self.drafts = list(drafts or [_draft()])
+        self.findings = list(findings or [[]])
+        self.scores = list(scores or [{"match_score": 80, "good_enough": True, "advice": []}])
+        self.counts = {"rewrite": 0, "fact_check": 0, "score": 0}
+        for name in ("select_entries", "find_gaps", "rewrite", "fact_check", "score"):
+            monkeypatch.setattr(calls, name, getattr(self, name))
+
+    def _next(self, step, replies):
+        reply = replies[min(self.counts[step], len(replies) - 1)]
+        self.counts[step] += 1
+        return reply
+
+    def names(self):
+        return [name for name, _ in self.log]
+
+    def seen(self, name, n=0):
+        return [kw for step, kw in self.log if step == name][n]
+
+    def select_entries(self, entries, posting, *, visitor_id):
+        self.log.append(("select", {"entries": entries, "posting": posting, "visitor_id": visitor_id}))
+        return {"entry_ids": self.selected}
+
+    def find_gaps(self, entries, posting, *, visitor_id):
+        self.log.append(("gaps", {"entries": entries, "posting": posting, "visitor_id": visitor_id}))
+        return {"questions": [dict(q) for q in self.questions]}
+
+    def rewrite(self, entries, posting, notes, *, visitor_id):
+        self.log.append(("rewrite", {"entries": entries, "posting": posting, "notes": list(notes),
+                                     "visitor_id": visitor_id}))
+        return {"draft": self._next("rewrite", self.drafts)}
+
+    def fact_check(self, entries, draft, *, visitor_id):
+        self.log.append(("fact_check", {"entries": entries, "draft": draft, "visitor_id": visitor_id}))
+        return {"findings": [dict(f) for f in self._next("fact_check", self.findings)]}
+
+    def score(self, draft, posting, *, visitor_id, entries=None):
+        self.log.append(("score", {"entries": entries, "draft": draft, "posting": posting,
+                                   "visitor_id": visitor_id}))
+        return dict(self._next("score", self.scores))
+
+
+def _graph():
+    return graph.build(InMemorySaver())
+
+
+def _config():
+    return {"configurable": {"thread_id": uuid.uuid4().hex}}
+
+
+def _start(app, config, bank=None):
+    return app.invoke(graph.initial_state(POSTING, bank or _bank(), visitor_id=VISITOR), config)
+
+
+def _ids(entries):
+    return {e["id"] for e in entries}
+
+
+BAD = {"match_score": 40, "good_enough": False, "advice": ["Lead with the billing work."]}
+
+
+# --- the brief's tests -------------------------------------------------------------------
+
+def test_no_questions_runs_straight_through(monkeypatch):
+    fake = Calls(monkeypatch)
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    assert "__interrupt__" not in out
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check", "score"]
+    assert out["draft"] == _draft()
+    assert out["match_score"] == 80
+    assert out["rewrites"] == 1
+    assert out["removed"] == []
+    assert app.get_state(config).next == ()
+
+
+def test_gap_question_interrupts_then_resumes(monkeypatch):
+    question = _question("terraform")
+    fake = Calls(monkeypatch, questions=[question])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    (pause,) = out["__interrupt__"]
+    assert pause.value == {"questions": [question]}
+    assert fake.names() == ["select", "gaps"]
+    assert app.get_state(config).next == ("ask",)
+
+    answered = _entry(NEW, "skill", "Terraform")
+    out = app.invoke(Command(resume={"entries": _bank() + [answered], "declined_topics": []}), config)
+    assert "__interrupt__" not in out
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check", "score"]
+    assert NEW in _ids(fake.seen("rewrite")["entries"])
+    assert out["questions"] == []
+    assert NEW in _ids(out["entries"])
+    assert app.get_state(config).next == ()
+
+
+def test_declined_topic_reaches_rewrite_notes(monkeypatch):
+    fake = Calls(monkeypatch, questions=[_question("kubernetes")], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config)
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": ["kubernetes"]}), config)
+    assert out["declined_topics"] == ["kubernetes"]
+    for n in (0, 1):  # the first rewrite and the second
+        notes = fake.seen("rewrite", n)["notes"]
+        assert any("kubernetes" in line and "no experience" in line for line in notes), notes
+
+
+def test_conflict_before_last_rewrite_asks(monkeypatch):
+    claim = "Cut deploy time from 40 to 12 minutes."
+    conflict = _finding(claim, "conflict", FACT, "Was it 12 minutes or 15?")
+    fake = Calls(monkeypatch, findings=[[conflict], []])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    (pause,) = out["__interrupt__"]
+    (question,) = pause.value["questions"]
+    assert question["kind"] == "conflict"
+    assert question["entry_id"] == FACT
+    assert question["text"] == "Was it 12 minutes or 15?"
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check"]
+
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": []}), config)
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check", "rewrite", "fact_check", "score"]
+    assert any(claim in line for line in fake.seen("rewrite", 1)["notes"])
+    assert out["rewrites"] == 2
+    assert out["removed"] == []
+
+
+def test_conflict_after_second_rewrite_removes_claim(monkeypatch):
+    claim = "Cut deploy time from 40 to 12 minutes."
+    untraceable = _finding("Led a team of 9.")
+    conflict = _finding(claim, "conflict", FACT, "Was it 12 minutes or 15?")
+    fake = Calls(monkeypatch, findings=[[untraceable], [conflict]], scores=[BAD, BAD])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    assert "__interrupt__" not in out  # a conflict after the last rewrite never pauses the run
+    assert fake.names().count("rewrite") == 2
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check", "score", "rewrite", "fact_check", "score"]
+    assert out["removed"] == [claim]
+    texts = [b["text"] for role in out["draft"]["roles"] for b in role["bullets"]]
+    assert claim not in texts
+    assert "Built billing APIs in Python." in texts
+    assert out["questions"] == []
+
+
+def test_never_more_than_two_rewrites(monkeypatch):
+    conflict = _finding("Built billing APIs in Python.", "conflict", ROLE, "Which billing system?")
+    fake = Calls(monkeypatch, questions=[_question()], findings=[[conflict]], scores=[BAD])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    for _ in range(5):  # answer every pause; the loop must still end
+        if "__interrupt__" not in out:
+            break
+        out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": []}), config)
+    assert "__interrupt__" not in out
+    assert fake.names().count("rewrite") == 2
+    assert out["rewrites"] == 2
+    assert app.get_state(config).next == ()
+
+
+def _one(step, bound):
+    model = settings.AI_MODEL_TAILOR if step in ("rewrite", "fact_check") else settings.AI_MODEL_SIMPLE
+    return pricing.reservation_micros([pricing.Attempt(model, settings.TAILOR_MAX_TOKENS[step])], bound)
+
+
+def test_stretch_cost_table():
+    bound = 9_000
+    select, gaps, rewrite, check, score = (_one(s, bound) for s in ("select", "gaps", "rewrite", "fact_check",
+                                                                     "score"))
+    assert stretch.cost_micros("select", 0, bound) == select + gaps
+    assert stretch.cost_micros("rewrite", 0, bound) == rewrite + check
+    assert stretch.cost_micros("rewrite", 1, bound) == rewrite + check
+    assert stretch.cost_micros("score", 0, bound) == score + rewrite + check
+    assert stretch.cost_micros("score", 1, bound) == score + rewrite + check
+    assert stretch.cost_micros("score", 2, bound) == score
+    assert stretch.STARTS == ("select", "rewrite", "score")
+    for node in ("ask", "find_gaps", "fact_check", "finish", "nope"):
+        with pytest.raises(ValueError):
+            stretch.cost_micros(node, 0, bound)
+
+
+# --- R2: conflict questions ------------------------------------------------------------------
+
+def test_conflict_questions_shape_and_ids(monkeypatch):
+    long_claim = "Cut Deploy Time From 40 To 12 Minutes Across Every Service We Ran."
+    findings = [
+        _finding(long_claim, "conflict", FACT, "Was it 12 minutes or 15?"),
+        _finding("   ", "conflict", None, "Which title did you hold?"),
+        _finding("Led a team of 9.", "untraceable"),  # no question: no pause for it
+    ]
+    gap = _question("terraform")
+    Calls(monkeypatch, questions=[gap], findings=[findings, []])
+    app, config = _graph(), _config()
+    _start(app, config)
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": []}), config)
+    questions = out["__interrupt__"][0].value["questions"]
+    assert len(questions) == 2
+    first, second = questions
+    assert set(first) == {"id", "kind", "topic", "entry_id", "text"}
+    assert first["kind"] == second["kind"] == "conflict"
+    assert first["topic"] == first["topic"].lower() and 0 < len(first["topic"]) <= 40
+    assert first["topic"].startswith("cut deploy time")
+    assert first["entry_id"] == FACT
+    assert second["topic"] == "conflict"
+    assert second["entry_id"] is None
+    ids = [q["id"] for q in questions] + [gap["id"]]
+    assert len(set(ids)) == 3
+    assert all(q["id"].startswith("c") for q in questions)
+
+
+def test_conflict_questions_stay_within_the_question_cap(monkeypatch):
+    findings = [_finding(f"Claim number {i}.", "conflict", ROLE, f"Question {i}?") for i in range(10)]
+    Calls(monkeypatch, findings=[findings, []])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    assert len(out["__interrupt__"][0].value["questions"]) == calls.MAX_QUESTIONS
+
+
+# --- R4: what each call sees ------------------------------------------------------------------
+
+def test_each_call_sees_the_right_entries(monkeypatch):
+    fake = Calls(monkeypatch, selected=[ROLE, SKILL], questions=[_question()], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config)
+    answered = _entry(NEW, "fact", "terraform", detail="Two years of Terraform.")
+    app.invoke(Command(resume={"entries": _bank() + [answered], "declined_topics": []}), config)
+
+    everything = _ids(_bank())
+    assert _ids(fake.seen("select")["entries"]) == everything
+    assert _ids(fake.seen("gaps")["entries"]) == everything
+    expected = {ROLE, SKILL, FACT, NEW}  # selected, plus a fact about a selected role, plus the new answer
+    for n in (0, 1):
+        assert _ids(fake.seen("rewrite", n)["entries"]) == expected
+        assert _ids(fake.seen("score", n)["entries"]) == expected
+        assert _ids(fake.seen("fact_check", n)["entries"]) == everything | {NEW}
+
+
+def test_empty_selection_falls_back_to_the_whole_bank(monkeypatch):
+    fake = Calls(monkeypatch, selected=[])
+    _start(_graph(), _config())
+    assert _ids(fake.seen("rewrite")["entries"]) == _ids(_bank())
+
+
+def test_visitor_id_reaches_every_call(monkeypatch):
+    fake = Calls(monkeypatch, scores=[BAD])
+    _start(_graph(), _config())
+    assert len(fake.log) == 8
+    assert all(kw["visitor_id"] == VISITOR for _, kw in fake.log)
+    assert all(kw.get("posting", POSTING) == POSTING for _, kw in fake.log)
+
+
+# --- R9: rewrite notes ---------------------------------------------------------------------------
+
+def test_rewrite_notes_combine_findings_declined_topics_and_advice(monkeypatch):
+    claim = "Built billing APIs in Python."
+    conflict = _finding(claim, "conflict", ROLE, "Which billing system?")
+    untraceable = _finding("Led a team of 9.")
+    fake = Calls(monkeypatch, questions=[_question("kubernetes")], findings=[[untraceable, conflict], []])
+    app, config = _graph(), _config()
+    _start(app, config)
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": ["kubernetes"]}), config)
+    topic = out["__interrupt__"][0].value["questions"][0]["topic"]
+    app.invoke(Command(resume={"entries": _bank(), "declined_topics": [topic]}), config)
+
+    first, second = fake.seen("rewrite", 0)["notes"], fake.seen("rewrite", 1)["notes"]
+    assert len(first) == 1 and "kubernetes" in first[0]
+    joined = "\n".join(second)
+    assert "Led a team of 9." in joined
+    assert any(claim in line and "no experience" in line for line in second)  # the person declined its question
+    assert any("kubernetes" in line for line in second)
+    assert len(second) == 4  # two findings, two declined topics
+
+
+def test_rewrite_notes_carry_score_advice(monkeypatch):
+    advice = {"match_score": 50, "good_enough": False,
+              "advice": ["Lead with the billing work.", "Name Terraform where you used it."]}
+    fake = Calls(monkeypatch, findings=[[_finding("Led a team of 9.")], []], scores=[advice])
+    _start(_graph(), _config())
+    notes = fake.seen("rewrite", 1)["notes"]
+    assert any("Led a team of 9." in line for line in notes)
+    assert any("Lead with the billing work." in line for line in notes)
+    assert any("Name Terraform where you used it." in line for line in notes)
+    assert fake.seen("rewrite", 0)["notes"] == []
+
+
+def test_answered_conflict_note_says_the_bank_has_the_answer(monkeypatch):
+    claim = "Built billing APIs in Python."
+    fake = Calls(monkeypatch, findings=[[_finding(claim, "conflict", ROLE, "Which billing system?")], []])
+    app, config = _graph(), _config()
+    _start(app, config)
+    app.invoke(Command(resume={"entries": _bank(), "declined_topics": []}), config)
+    (line,) = fake.seen("rewrite", 1)["notes"]
+    assert claim in line and "answered" in line
+
+
+# --- R10: removal after the second rewrite ------------------------------------------------------------
+
+def test_remove_claims_from_bullets_skills_and_summary():
+    draft = {
+        "summary": "Backend engineer with 9 years of Go. Ships Python services. Loves pager duty!",
+        "roles": [
+            {"entry_id": ROLE, "bullets": [_bullet("Built billing APIs in Python."), _bullet("Led a team of 9.")]},
+            {"entry_id": OLD_ROLE, "bullets": [_bullet("Answered   tickets.", OLD_ROLE)]},
+        ],
+        "skills": [_bullet("Python", SKILL), _bullet("Kubernetes", SKILL)],
+    }
+    out, removed = graph.remove_claims(draft, [
+        "Led a team of  9.", "Answered tickets.", "Kubernetes", "with 9 YEARS of go", "Led a team of 9.",
+    ])
+    assert removed == ["Led a team of  9.", "Answered tickets.", "Kubernetes", "with 9 YEARS of go"]
+    assert [r["entry_id"] for r in out["roles"]] == [ROLE]  # the role left with no bullets is dropped
+    assert [b["text"] for b in out["roles"][0]["bullets"]] == ["Built billing APIs in Python."]
+    assert [s["text"] for s in out["skills"]] == ["Python"]
+    assert out["summary"] == "Ships Python services. Loves pager duty!"
+    assert draft["roles"][0]["bullets"][1]["text"] == "Led a team of 9."  # the input is not changed
+
+
+def test_remove_claim_found_nowhere_drops_the_summary():
+    out, removed = graph.remove_claims(_draft(), ["Won a Turing Award."])
+    assert out["summary"] == ""
+    assert removed == ["Won a Turing Award."]
+    assert out["roles"] == _draft()["roles"]
+
+
+def test_second_rewrite_removes_every_flagged_claim(monkeypatch):
+    findings = [
+        _finding("Cut deploy time from 40 to 12 minutes."),
+        _finding("Python", "conflict", SKILL, "Which version?"),
+        _finding("ships Python services"),
+    ]
+    Calls(monkeypatch, findings=[[], findings], scores=[BAD, BAD])
+    out = _start(_graph(), _config())
+    assert out["removed"] == ["Cut deploy time from 40 to 12 minutes.", "Python", "ships Python services"]
+    assert out["draft"]["skills"] == []
+    assert [b["text"] for b in out["draft"]["roles"][0]["bullets"]] == ["Built billing APIs in Python."]
+    assert out["draft"]["summary"] == ""  # its only sentence held the claim
+
+
+def test_good_enough_first_draft_still_drops_flagged_claims(monkeypatch):
+    fake = Calls(monkeypatch, findings=[[_finding("Led a team of 9.")]],
+                 drafts=[_draft(bullets=["Built billing APIs in Python.", "Led a team of 9."])])
+    out = _start(_graph(), _config())
+    assert fake.names().count("rewrite") == 1
+    assert out["removed"] == ["Led a team of 9."]
+    assert [b["text"] for b in out["draft"]["roles"][0]["bullets"]] == ["Built billing APIs in Python."]
+
+
+# --- step summaries ---------------------------------------------------------------------------------------
+
+def test_every_node_reports_a_step_summary(monkeypatch):
+    claim = "Cut deploy time from 40 to 12 minutes."
+    Calls(monkeypatch, questions=[_question("zephyrcorp tooling")],
+          findings=[[_finding(claim, "conflict", FACT, "Was it 12 minutes or 15?")], []])
+    app, config = _graph(), _config()
+    updates = list(app.stream(graph.initial_state(POSTING, _bank(), visitor_id=VISITOR), config,
+                              stream_mode="updates"))
+    for _ in range(2):
+        updates += list(app.stream(Command(resume={"entries": _bank(), "declined_topics": []}), config,
+                                   stream_mode="updates"))
+    steps = []
+    for update in updates:
+        for node, values in update.items():
+            if node == "__interrupt__":
+                continue
+            step = values["last_step"]
+            assert step["step"] == node
+            assert step["summary"] and "\n" not in step["summary"]
+            for visitor_text in ("Zephyrcorp", "zephyrcorp", "Terraform", "12 minutes", "billing"):
+                assert visitor_text not in step["summary"]
+            steps.append(node)
+    assert steps == ["select", "find_gaps", "ask", "rewrite", "fact_check", "ask", "rewrite", "fact_check", "score",
+                     "finish"]
+    assert app.get_state(config).values["last_step"]["summary"]
+
+
+def test_select_summary_counts_entries(monkeypatch):
+    Calls(monkeypatch, selected=[ROLE, SKILL])
+    out = _start(_graph(), _config())
+    assert out["selected_ids"] == [ROLE, SKILL]
+    assert out["initial_ids"] == [e["id"] for e in _bank()]
+    app, config = _graph(), _config()
+    first = next(iter(app.stream(graph.initial_state(POSTING, _bank(), visitor_id=VISITOR), config,
+                                 stream_mode="updates")))
+    assert first["select"]["last_step"] == {"step": "select", "summary": "Picked 2 of 6 entries"}
+
+
+# --- the stretch input bound -----------------------------------------------------------------------------------
+
+def test_input_bound_covers_the_bank_twice_and_the_posting():
+    bank = _bank()
+    bound = stretch.input_bound(bank, POSTING)
+    block = calls.bank_block(bank)
+    assert bound > 2 * len(block.encode()) + len(POSTING.encode()) + pricing.INPUT_OVERHEAD_TOKENS
+    assert stretch.input_bound(bank, POSTING * 50) > bound
+    # Past the notes allowance, the draft room grows with the bank, so the bound grows by twice what was added.
+    bigger = bank + [_entry(NEW, "project", "Another", detail="x" * 18_000)]
+    big_block = calls.bank_block(bigger)
+    assert stretch.input_bound(bigger, POSTING) > 2 * len(big_block.encode()) + pricing.INPUT_OVERHEAD_TOKENS
+    assert stretch.input_bound(bigger, POSTING) > bound + 18_000
+    # The bank is measured as the calls send it, cut to TAILOR_BANK_MAX_CHARS: an entry that doesn't fit adds nothing.
+    huge = bigger + [_entry(uuid.uuid4().hex, "project", "Huge", detail="y" * 50_000)]
+    assert stretch.input_bound(huge, POSTING) <= stretch.input_bound(bigger, POSTING)
+
+
+# --- the production checkpointer ---------------------------------------------------------------------------------
+
+@pytest.mark.django_db(transaction=True)
+def test_pause_and_resume_through_the_postgres_saver(monkeypatch):
+    """A pause and its resume in two separate saver connections, as two requests would make them."""
+    from apps.ai.tailor import checkpoints
+
+    question = _question("terraform")
+    fake = Calls(monkeypatch, questions=[question])
+    config = _config()
+    with checkpoints.open_saver() as saver:
+        out = _start(graph.build(saver), config)
+    assert out["__interrupt__"][0].value == {"questions": [question]}
+    with checkpoints.open_saver() as saver:
+        app = graph.build(saver)
+        assert app.get_state(config).next == ("ask",)
+        out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": ["terraform"]}), config)
+    assert fake.names() == ["select", "gaps", "rewrite", "fact_check", "score"]
+    assert out["declined_topics"] == ["terraform"]
+    assert out["draft"] == _draft()
+    checkpoints.delete_thread(config["configurable"]["thread_id"])

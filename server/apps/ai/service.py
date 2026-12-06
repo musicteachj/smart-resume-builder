@@ -266,7 +266,12 @@ def _json_format(schema: dict) -> dict:
 # technical), the named and numeric HTML entities, and zero-width characters, which are removed first. This is
 # a second layer behind the system-prompt rule, not a parser: the evals measure the two together.
 
-_INPUT_TAGS = ("resume", "job_description", "bullet", "target_role", "resume_text")
+# The last three carry the tailoring workflow's input: the person's experience bank, a draft to check or score, and
+# the notes a rewrite must respect (apps/ai/tailor/calls.py).
+_INPUT_TAGS = (
+    "resume", "job_description", "bullet", "target_role", "resume_text",
+    "experience_bank", "draft", "revision_notes",
+)
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _OPENERS = r"<|\uff1c|\ufe64|\u3008|\u2329|\u27e8|&lt;|&#0*60;|&#x0*3c;"
 _INPUT_TAG_RE = re.compile(r"(?:%s)(?=\s*/?\s*(?:%s)\b)" % (_OPENERS, "|".join(_INPUT_TAGS)), re.IGNORECASE)

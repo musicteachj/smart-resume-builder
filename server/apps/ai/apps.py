@@ -26,3 +26,11 @@ class AiConfig(AppConfig):
 
     def ready(self) -> None:
         check_configured_models()
+        from django.db.models.signals import post_delete
+
+        from .models import TailorRun
+        from .tailor.runs import delete_checkpoint_thread
+
+        post_delete.connect(
+            delete_checkpoint_thread, sender=TailorRun, dispatch_uid="ai.tailorrun.delete_checkpoint_thread"
+        )
