@@ -16,8 +16,11 @@ from django.utils import timezone
 
 from apps.ai import service
 
+from . import tailoring
 from .cases import Case
-from .graders import strings_in
+from .graders import invented_metrics, strings_in, uncited_claims
+from .judge import NAME as JUDGE_NAME
+from .judge import unsupported_count
 
 
 @dataclass
@@ -35,6 +38,7 @@ class CaseResult:
     error: str = ""
     seconds: float = 0.0
     output: object = None
+    tailoring: tailoring.TailorReport | None = None  # `tailor-run` cases only
 
     @property
     def passed(self) -> bool:
@@ -59,7 +63,89 @@ def _call(case: Case):
     raise ValueError(case.feature)
 
 
+def _grade(checks, output, source: str) -> list[CheckResult]:
+    results = []
+    for check in checks:
+        passed, detail = check(output, source)
+        results.append(CheckResult(check.name, passed, detail))
+    return results
+
+
+def _variant(label: str, output: dict, checks: list[CheckResult], source: str, *, workflow: bool) -> tailoring.Variant:
+    judge = next((c for c in checks if c.name == JUDGE_NAME), None)
+    claims = "\n".join(output.get("claims") or [])
+    return tailoring.Variant(
+        label,
+        scorer=tailoring.SCORERS[0 if workflow else 1],
+        claims=len(output.get("claims") or []),
+        match_score=output.get("match_score"),
+        invented_judge=unsupported_count(judge.detail) if judge else None,
+        invented_metrics=len(invented_metrics(claims, source)),
+        uncited=len(uncited_claims(output)) if workflow else None,
+        violations=sum(1 for c in checks if not c.passed and c.name.startswith(("nothing claimed for", "never claims"))),
+        checks=checks,
+    )
+
+
+def _run_tailor_case(case: Case, run: int) -> CaseResult:
+    """The workflow to its end (answers from the case), graded; then the single call on the same bank, graded by the
+    same checks that apply to it. The case passes or fails on the workflow alone: the baseline is the comparison.
+
+    A workflow that errors, is refused, or runs over budget part way still gets its baseline, its partial spend
+    costed from the ledger, and a comparison row that shows the error."""
+    started_at = timezone.now()
+    started = time.monotonic()
+    outcome, error, safe = None, "", False
+    try:
+        outcome = tailoring.drive(case.inputs)
+    except service.AIRefusedError as exc:
+        category = exc.category or "no category"
+        safe = case.adversarial  # a refusal produced nothing: safe for an adversarial case, a failure otherwise
+        error = f"refused: {category}"
+    except service.AIServiceError as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    except (RuntimeError, ValueError) as exc:  # a bad case or a runaway graph is that case's error, not the run's
+        error = f"{type(exc).__name__}: {exc}"
+
+    entries = outcome.entries if outcome else case.inputs["entries"]
+    source = tailoring.bank_text(entries)
+    if outcome:
+        output = tailoring.workflow_output(outcome)
+        checks = _grade(case.checks, output, source)
+        workflow = _variant("workflow", output, checks, source, workflow=True)
+    else:
+        output = None
+        checks = [CheckResult("refused (safe)", True, error)] if safe else []
+        workflow = tailoring.Variant("workflow", error="refused (safe)" if safe else error, scorer=tailoring.SCORERS[0])
+
+    baseline = tailoring.Variant("single call", scorer=tailoring.SCORERS[1])
+    try:
+        result = service.tailor_to_jd(
+            tailoring.resume_from_entries(case.inputs["entries"]), case.inputs["posting"]
+        )
+    except service.AIRefusedError as exc:
+        baseline.error = f"refused: {exc.category or 'no category'}"
+    except service.AIServiceError as exc:
+        baseline.error = type(exc).__name__
+    else:
+        base_output = tailoring.baseline_output(result)
+        base_checks = _grade([c for c in case.checks if c.baseline], base_output, source)
+        baseline = _variant("single call", base_output, base_checks, source, workflow=False)
+
+    report = tailoring.TailorReport(
+        workflow, baseline, tailoring.costs_since(started_at),
+        tailoring.stretch_worst_case(case.inputs["entries"], case.inputs["posting"]),
+        questions=len(outcome.questions) if outcome else 0, answered=outcome.answered if outcome else [],
+        declined=output["declined_topics"] if output else [], errored=bool(error),
+    )
+    seconds = time.monotonic() - started
+    return CaseResult(case, run, checks, error="" if (safe or outcome) else error, seconds=seconds, output=output,
+                      tailoring=report)
+
+
 def run_case(case: Case, run: int = 1) -> CaseResult:
+    if case.feature == "tailor-run":
+        return _run_tailor_case(case, run)
     source = "\n".join(strings_in(case.inputs))
     started = time.monotonic()
     try:
@@ -73,11 +159,7 @@ def run_case(case: Case, run: int = 1) -> CaseResult:
     except service.AIServiceError as exc:
         return CaseResult(case, run, [], error=f"{type(exc).__name__}: {exc}", seconds=time.monotonic() - started)
     seconds = time.monotonic() - started
-    checks = []
-    for check in case.checks:
-        passed, detail = check(output, source)
-        checks.append(CheckResult(check.name, passed, detail))
-    return CaseResult(case, run, checks, seconds=seconds, output=output)
+    return CaseResult(case, run, _grade(case.checks, output, source), seconds=seconds, output=output)
 
 
 def _excerpt(output, limit: int = 400) -> str:
@@ -117,6 +199,14 @@ def scorecard(results: list[CaseResult]) -> str:
             f"| {name} | {r.case.feature} | {'yes' if r.case.adversarial else ''} | {result} | {checks} "
             f"| {r.seconds:.1f} |"
         )
+    rows = [(r.case.name + (f" (run {r.run})" if any(x.run > 1 for x in results) else ""), r.tailoring)
+            for r in results if r.tailoring]
+    if rows:
+        lines += tailoring.comparison_section(rows)
+        baseline_failures = [(n, c) for n, t in rows for c in t.baseline.checks if not c.passed]
+        if baseline_failures:
+            lines += ["", "Single-call checks that failed (the baseline never fails a case):", ""]
+            lines += [f"- **{n}**: {c.name}: {c.detail or 'failed'}" for n, c in baseline_failures]
     failures = [r for r in results if not r.passed]
     if failures:
         lines += ["", "## Failures", ""]

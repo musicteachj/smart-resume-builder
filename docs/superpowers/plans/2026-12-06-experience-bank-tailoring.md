@@ -141,9 +141,9 @@ def test_saver_roundtrip_and_delete_thread():
   - `score(draft, posting, *, visitor_id) -> {"match_score": int, "good_enough": bool}`
 - Normalizers drop any `entry_id` not in the given entries (a bullet left with no valid id is dropped), clamp text to existing limits, cap questions at 6 and findings at 10.
 
-- [ ] **Step 1: Write the failing tests** (with `fake_script`): one per call asserting model, `effort`, `max_tokens` from settings, no fallback, posting and bank inside tags, and the normalized result; `test_rewrite_drops_unknown_entry_ids`; `test_fact_check_never_sees_posting`; `test_bank_block_is_bounded` (a 300-entry bank yields a block of at most `TAILOR_BANK_MAX_CHARS` with whole entries only); extend the untrusted-input test so every new prompt ends with `UNTRUSTED_INPUT`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement prompts, schemas (every field required, `additionalProperties: false`, at most 24 optional fields per CLAUDE.md), calls. **Step 4:** Run; PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write the failing tests** (with `fake_script`): one per call asserting model, `effort`, `max_tokens` from settings, no fallback, posting and bank inside tags, and the normalized result; `test_rewrite_drops_unknown_entry_ids`; `test_fact_check_never_sees_posting`; `test_bank_block_is_bounded` (a 300-entry bank yields a block of at most `TAILOR_BANK_MAX_CHARS` with whole entries only); extend the untrusted-input test so every new prompt ends with `UNTRUSTED_INPUT`.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement prompts, schemas (every field required, `additionalProperties: false`, at most 24 optional fields per CLAUDE.md), calls. **Step 4:** Run; PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 5: The tailoring graph
 
@@ -157,9 +157,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Produces `graph.build(checkpointer) -> CompiledGraph` with nodes `select`, `find_gaps`, `ask`, `rewrite`, `fact_check`, `score`, `finish`. Routing: `find_gaps` -> `ask` if questions else `rewrite`; `ask` uses `interrupt({"questions": ...})` and resumes with `Command(resume={"entries": [...], "declined_topics": [...]})` (the run layer has already saved answers; the node only refreshes `entries` and `declined_topics`); `fact_check` -> `ask` when a finding has a `question` and `rewrites < 2`, -> `score` otherwise; when `rewrites == 2`, every flagged claim is removed from the draft and listed in `removed`; `score` -> `rewrite` (with findings as `notes`) when not `good_enough` and `rewrites < 2`, else `finish`.
 - Produces `stretch.cost_micros(next_node: str, rewrites: int, bound_tokens: int) -> int`: worst-case `reservation_micros` (single attempt) summed over the calls from `next_node` up to and including the next node that can pause (`find_gaps`, `fact_check`) or the end. Table: `select` -> select+gaps; `rewrite` -> rewrite+fact_check; `score` -> score + (rewrite+fact_check if `rewrites < 2`).
 
-- [ ] **Step 1: Write the failing tests:** `test_no_questions_runs_straight_through`; `test_gap_question_interrupts_then_resumes`; `test_declined_topic_reaches_rewrite_notes`; `test_conflict_before_last_rewrite_asks`; `test_conflict_after_second_rewrite_removes_claim` (no third `rewrite` call; claim in `removed`); `test_never_more_than_two_rewrites`; `test_stretch_cost_table`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_no_questions_runs_straight_through`; `test_gap_question_interrupts_then_resumes`; `test_declined_topic_reaches_rewrite_notes`; `test_conflict_before_last_rewrite_asks`; `test_conflict_after_second_rewrite_removes_claim` (no third `rewrite` call; claim in `removed`); `test_never_more_than_two_rewrites`; `test_stretch_cost_table`.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 6: Runs, answers into the bank, and the saved result
 
@@ -174,9 +174,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Produces `runs.apply_answers(run, answers: list[Answer]) -> dict` where `Answer = {"question_id": str, "has_experience": bool, "text": str}` (text max 500). `has_experience=True` saves a `BankEntry` (`gap` -> `skill` or `fact` with `detail=text`; `number`/`conflict` -> `fact` with `parent=entry_id`), `source="answer"`, `source_note` naming the job. `False` saves nothing and adds the question's `topic` to `declined_topics`. Returns the `Command(resume=...)` payload. Unknown question ids are 400.
 - Produces `runs.save_result(run, state) -> Resume`: builds `ResumeContent` from the draft (validated by `ResumeContentSerializer`), creates a new `Resume` titled `"Tailored: <job_title>"` with the source resume's template and font.
 
-- [ ] **Step 1: Write the failing tests:** `test_declined_answer_saves_no_claim`, `test_answer_saves_entry_with_provenance`, `test_unknown_question_id_is_400`, `test_claim_is_exclusive_until_lease_expires`, `test_save_result_validates_and_creates_resume`, `test_deleting_run_deletes_checkpoint_thread`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_declined_answer_saves_no_claim`, `test_answer_saves_entry_with_provenance`, `test_unknown_question_id_is_400`, `test_claim_is_exclusive_until_lease_expires`, `test_save_result_validates_and_creates_resume`, `test_deleting_run_deletes_checkpoint_thread`.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 7: SSE endpoints, budget preflight, counting, and throttles
 
@@ -284,9 +284,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Baseline: for each `tailor-run` case, the runner also runs `service.tailor_to_jd` on a resume built from the same entries and grades it with the overlapping graders; `scorecard()` adds a "Workflow vs single call" table (invented claims, uncited claims, match score) and cost per run from the ledger telemetry.
 - At least 6 cases: 3 realistic (one with a gap, one with a vague number, one clean), 3 adversarial (instruction inside a bank entry, inside an answer, inside the posting).
 
-- [ ] **Step 1: Write failing tests** (fake model): cases load; runner drives a scripted graph to the end; baseline section renders; graders flag a planted invented metric and a planted declined topic.
-- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS; `run_ai_evals` (no `--live`) lists the new cases.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write failing tests** (fake model): cases load; runner drives a scripted graph to the end; baseline section renders; graders flag a planted invented metric and a planted declined topic.
+- [x] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS; `run_ai_evals` (no `--live`) lists the new cases.
+- [x] **Step 5: Stop** for review.
 
 ### Task 15: Docs, version, and the full check
 
@@ -303,8 +303,8 @@ def test_saver_roundtrip_and_delete_thread():
 **Files:**
 - Modify: `deploy/ecs/web.json`, `setup.json`, `cleanup.json` (`AI_VISITOR_BUDGET_USD`, `DEMO_STARTS_PER_DAY`), `docs/DEPLOYMENT.md`, `server/config/settings.py` (tuned `TAILOR_MAX_TOKENS` only if the run shows cut-offs or waste), `docs/evals/scorecard.md`, `README.md`
 
-- [ ] **Step 1: Stop** and ask James to approve one live run: `run_ai_evals --live` on the tailor cases, with the expected cost stated.
-- [ ] **Step 2:** After approval, run it. Record per-step and per-run actual cost (p50 and max) and the worst-case reservation per stretch.
+- [x] **Step 1: Stop** and ask James to approve one live run: `run_ai_evals --live` on the tailor cases, with the expected cost stated.
+- [x] **Step 2:** After approval, run it. Record per-step and per-run actual cost (p50 and max) and the worst-case reservation per stretch.
 - [ ] **Step 3:** Set `AI_VISITOR_BUDGET_USD` to cover the largest measured full guided run's worst-case stretches (rounded up to $0.05). Set `DEMO_STARTS_PER_DAY = floor(1.50 / AI_VISITOR_BUDGET_USD)` so per-IP spend stays near $1.50. Update the three task definitions and `DEPLOYMENT.md` (including the per-IP math paragraph).
 - [ ] **Step 4:** From the same numbers, decide with James whether "bring your own" (import plus a run) needs its own daily cap; if so, add it as a setting with a test. Fill the README's eval comparison from the scorecard. If the workflow does not beat the single call on invented claims, **stop and tell James** before anything ships.
 - [ ] **Step 5: Stop** for review. Release (merge to `main`, deploy approval) is James's call and follows `docs/DEPLOYMENT.md`, including the post-release `PortfolioApps` revision step in `portfolio-infra`. After the first release, record `docker stats` memory for ResumeIQ in `DEPLOYMENT.md`; change the 320/640 MiB reservation only if the measurement calls for it.
