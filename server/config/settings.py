@@ -135,6 +135,7 @@ INSTALLED_APPS = [
     "apps.resumes",
     "apps.ai",
     "apps.demo",
+    "apps.bank",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -268,6 +269,9 @@ PASSWORD_RESET_TIMEOUT = 3600  # seconds; reset links expire after 1 hour
 
 # REST framework / OpenAPI
 
+# Most entries one user may keep in the experience bank.
+BANK_MAX_ENTRIES = 200
+
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # SimpleJWT, plus a 401 for a demo guest past its expiry (apps/accounts/authentication.py).
@@ -323,6 +327,8 @@ SPECTACULAR_SETTINGS = {
     # need explicit names, or the generated TS enum gets a hash suffix.
     "ENUM_NAME_OVERRIDES": {
         "ResumeVersionKindEnum": "apps.resumes.models.ResumeVersion.Kind",
+        "BankEntryKindEnum": "apps.bank.models.BankEntry.Kind",
+        "BankEntrySourceEnum": "apps.bank.models.BankEntry.Source",
     },
 }
 

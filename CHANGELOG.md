@@ -9,6 +9,12 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 
 ## [Unreleased]
 
+### Added
+
+- The experience bank API (`apps.bank`): a per-user store of roles, projects, education, skills, and facts at
+  `/api/bank/entries` (list, create, patch, delete; 200-entry cap), with `fill-from-resume` and `replace-from-resume`
+  to copy a resume in without AI. Entries record where they came from, and facts attach to a parent entry.
+
 ## [1.1.0] - 2026-12-05
 
 A security and AI-quality pass on the live demo, from a senior review of what a visitor (or a tool they paste from)

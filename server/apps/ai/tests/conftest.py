@@ -1,6 +1,6 @@
 import pytest
 
-from .fakes import fake  # noqa: F401  (re-exported so every AI test module can use it)
+from .fakes import fake, fake_script  # noqa: F401  (re-exported so every AI test module can use them)
 
 
 def make_content():
