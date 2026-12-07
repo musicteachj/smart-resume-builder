@@ -135,6 +135,7 @@ INSTALLED_APPS = [
     "apps.resumes",
     "apps.ai",
     "apps.demo",
+    "apps.bank",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -236,6 +237,12 @@ DATABASES = {
 DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 5
 
 
+# LangGraph pulls in LangSmith, which turns tracing on from environment variables alone and would
+# send resume text to a third party. Force it off, overriding whatever the environment says.
+for _tracing_var in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+    os.environ[_tracing_var] = "false"
+
+
 # Password validation
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -267,6 +274,9 @@ PASSWORD_RESET_TIMEOUT = 3600  # seconds; reset links expire after 1 hour
 
 
 # REST framework / OpenAPI
+
+# Most entries one user may keep in the experience bank.
+BANK_MAX_ENTRIES = 200
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -323,6 +333,8 @@ SPECTACULAR_SETTINGS = {
     # need explicit names, or the generated TS enum gets a hash suffix.
     "ENUM_NAME_OVERRIDES": {
         "ResumeVersionKindEnum": "apps.resumes.models.ResumeVersion.Kind",
+        "BankEntryKindEnum": "apps.bank.models.BankEntry.Kind",
+        "BankEntrySourceEnum": "apps.bank.models.BankEntry.Source",
     },
 }
 
