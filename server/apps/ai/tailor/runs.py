@@ -11,9 +11,10 @@ from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.ai import service
 from apps.bank.models import BankEntry
 from apps.resumes.models import Resume
-from apps.resumes.serializers import ResumeContentSerializer
+from apps.resumes.serializers import MONTH_RE, ResumeContentSerializer, WorkExperienceSerializer
 
 from ..models import TailorRun
 from . import calls, checkpoints
@@ -93,8 +94,14 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
     """Turn the person's answers into bank facts and the graph's resume payload.
 
     Every pending question gets an outcome: an answer for an unknown question is a 400, a question with no answer
-    counts as declined. All checks run before anything is saved, and the new facts are saved in one transaction.
-    The bank may pass `BANK_MAX_ENTRIES` here on purpose: refusing would strand a visitor mid-run."""
+    counts as declined. The payload is `{"entries", "declined_topics", "declined_ids"}`: only a declined gap question's
+    topic is a declined topic (no experience); `declined_ids` names every declined question, so the graph can note a
+    declined number (no figure) or conflict (the bank stands) without treating it as "never claim it".
+
+    Each answer becomes a fact holding the person's words (`detail`) under a short label (`_answer_title`), and its
+    `source_note` keeps the date, the job, and the question asked. All checks run before anything is saved, and the
+    new facts are saved in one transaction. The bank may pass `BANK_MAX_ENTRIES` here on purpose: refusing would
+    strand a visitor mid-run."""
     pending = {q["id"]: q for q in run.pending_questions or []}
     by_question: dict[str, Answer] = {}
     for answer in answers:
@@ -104,11 +111,14 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
         by_question[qid] = answer
 
     accepted: list[tuple[dict, str]] = []
-    declined: list[str] = []
+    declined: list[str] = []  # gap topics only: "no experience, never claim it"
+    declined_ids: list[str] = []  # every declined question; the graph notes a number or conflict one by its kind
     for qid, question in pending.items():
         answer = by_question.get(qid)
         if answer is None or not answer.get("has_experience"):
-            declined.append(question["topic"])
+            declined_ids.append(qid)
+            if question.get("kind") == "gap":
+                declined.append(question["topic"])
             continue
         text = (answer.get("text") or "").strip()
         if not 1 <= len(text) <= ANSWER_MAX:
@@ -117,7 +127,7 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
             )
         accepted.append((question, text))
 
-    note = f'Answered {timezone.localdate().isoformat()} for "{run.job_title}"'[:SOURCE_NOTE_MAX]
+    note = f'Answered {timezone.localdate().isoformat()} for "{run.job_title}"'
     with transaction.atomic():
         existing = BankEntry.objects.filter(user=run.user)
         last = existing.order_by("-position").values_list("position", flat=True).first()
@@ -127,21 +137,41 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
             parent_id = _as_uuid(question.get("entry_id")) if question.get("kind") in ("number", "conflict") else None
             if parent_id:
                 parent = existing.filter(pk=parent_id).first()
+                if parent is not None and parent.kind == BankEntry.Kind.FACT:
+                    parent = parent.parent  # an answer about a fact belongs to that fact's own entry (or to none)
+            asked = " ".join(str(question.get("text") or "").split())
             BankEntry.objects.create(
                 user=run.user,
                 kind=BankEntry.Kind.FACT,
-                title=question["topic"][:ENTRY_TITLE_MAX],
+                title=_answer_title(question, parent),
                 detail=text[:DETAIL_MAX],
                 parent=parent,
                 source=BankEntry.Source.ANSWER,
-                source_note=note,
+                source_note=service._clamp(f"{note}: {asked}" if asked else note, SOURCE_NOTE_MAX),
                 position=position,
             )
             position += 1
         run.pending_questions = []
         run.save(update_fields=["pending_questions", "updated_at"])
 
-    return {"entries": _bank_dicts(run.user), "declined_topics": declined}
+    return {"entries": _bank_dicts(run.user), "declined_topics": declined, "declined_ids": declined_ids}
+
+
+def _title_case(text: str) -> str:
+    return " ".join(word[:1].upper() + word[1:] for word in text.split())
+
+
+def _answer_title(question: dict, parent: BankEntry | None) -> str:
+    """A short human label for an answered question, never the draft's claim: a gap's topic in title case, "Figure
+    for <entry>" for a number, "Correction for <entry>" for a conflict (just "Correction" when its entry is gone)."""
+    kind = question.get("kind")
+    if kind == "number":
+        title = f"Figure for {parent.title}" if parent else f"Figure for {_title_case(question.get('topic') or '')}"
+    elif kind == "conflict":
+        title = f"Correction for {parent.title}" if parent else "Correction"
+    else:
+        title = _title_case(question.get("topic") or "")
+    return service._clamp(" ".join(title.split()), ENTRY_TITLE_MAX) or "Answer"
 
 
 def _as_uuid(value) -> uuid.UUID | None:
@@ -155,17 +185,59 @@ def _as_uuid(value) -> uuid.UUID | None:
 
 # --- the saved result ----------------------------------------------------------------------------------
 
-def _month_or_none(value: str) -> str | None:
-    return value or None
+def _month(value) -> str:
+    """A bank date the résumé accepts: YYYY-MM, or blank for anything else."""
+    return value if isinstance(value, str) and MONTH_RE.match(value) else ""
+
+
+def _text(value, limit: int, *, at_sentence: bool = False) -> str:
+    return service._clamp(" ".join(value.split()), limit, at_sentence=at_sentence) if isinstance(value, str) else ""
+
+
+def _content_limits() -> dict[str, int]:
+    """The résumé serializer's limits for everything `save_result` builds, read from the fields themselves."""
+    content, work = ResumeContentSerializer().fields, WorkExperienceSerializer().fields
+    return {
+        "summary": content["summary"].max_length,
+        "skill": content["skills"].child.max_length,
+        "skills": content["skills"].max_length,
+        "roles": ResumeContentSerializer.MAX_ITEMS["workExperience"],
+        "position": work["position"].max_length,
+        "company": work["company"].max_length,
+        "location": work["location"].max_length,
+        "bullet": work["bullets"].child.max_length,
+        "bullets": work["bullets"].max_length,
+    }
+
+
+def _validated(content: dict) -> dict:
+    """The content as the serializer returns it. A section copied from the source résumé that no longer validates
+    (saved under older limits) is emptied rather than failing a run the person already paid for; everything else
+    `save_result` builds is clamped first, so a second failure is a bug and raises."""
+    serializer = ResumeContentSerializer(data=content)
+    if not serializer.is_valid():
+        for key, empty in (("personalInfo", {}), ("education", []), ("projects", [])):
+            if key in serializer.errors:
+                logger.warning("Dropped the source résumé's %s from a tailored copy: it no longer validates", key)
+                content[key] = empty
+        serializer = ResumeContentSerializer(data=content)
+        serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
 
 
 def save_result(run: TailorRun, state: dict) -> Resume:
-    """Save the finished draft as a new résumé.
+    """Save the finished draft as a new résumé, once: when the run already has its résumé, that one is returned (the
+    run row is locked while checking, so two workers finishing the same run make one résumé).
 
     The draft's text (summary, bullets, skills) is new; everything else is copied: each role's header from the bank
     entry it cites, and personal info, education, and projects verbatim from the source résumé (empty if it is
-    gone), so no AI text can invent a claim there. `score_before_removal` is set whenever claims were removed:
-    the score was computed on a draft that still had them."""
+    gone), so no AI text can invent a claim there. Every string built here is clamped to the résumé serializer's
+    limits (a skill over its limit is dropped, as `calls.normalize_draft` does, since half a skill is no use), and a
+    bank date that isn't YYYY-MM is left blank, so validation can't fail after a paid run. `score_before_removal` is
+    set whenever claims were removed: the score was computed on a draft that still had them."""
+    if run.result_resume_id:
+        return run.result_resume
+    limits = _content_limits()
     draft = state.get("draft") or {"summary": "", "roles": [], "skills": []}
     source = run.source_resume
     source_content = (source.content if source else None) or {}
@@ -176,44 +248,46 @@ def save_result(run: TailorRun, state: dict) -> Resume:
         entry = entries.get(str(role.get("entry_id")))
         if entry is None:
             continue
+        bullets = [_text(b.get("text"), limits["bullet"]) for b in role.get("bullets") or [] if isinstance(b, dict)]
         work.append({
             "id": uuid.uuid4().hex[:8],
-            "position": entry.title,
-            "company": entry.organization,
-            "location": entry.location,
-            "startDate": entry.start_date,
-            "endDate": _month_or_none(entry.end_date),
-            "bullets": [b["text"] for b in role.get("bullets") or []],
+            "position": _text(entry.title, limits["position"]),
+            "company": _text(entry.organization, limits["company"]),
+            "location": _text(entry.location, limits["location"]),
+            "startDate": _month(entry.start_date),
+            "endDate": _month(entry.end_date) or None,
+            "bullets": [b for b in bullets if b][: limits["bullets"]],
         })
 
     skills, seen = [], set()
     for skill in draft.get("skills") or []:
-        text = (skill.get("text") or "").strip()
-        if text and text.lower() not in seen:
+        text = _text(skill.get("text"), 10**6) if isinstance(skill, dict) else ""
+        if text and len(text) <= limits["skill"] and text.lower() not in seen:
             seen.add(text.lower())
             skills.append(text)
-    skills = skills[: ResumeContentSerializer().fields["skills"].max_length]
 
-    content = {
+    content = _validated({
         "personalInfo": source_content.get("personalInfo") or {},
-        "summary": draft.get("summary") or "",
-        "workExperience": work,
+        "summary": _text(draft.get("summary"), limits["summary"], at_sentence=True),
+        "workExperience": work[: limits["roles"]],
         "education": source_content.get("education") or [],
-        "skills": skills,
+        "skills": skills[: limits["skills"]],
         "projects": source_content.get("projects") or [],
-    }
-    serializer = ResumeContentSerializer(data=content)
-    serializer.is_valid(raise_exception=True)
+    })
 
     extras = {}
     if source:
         extras = {"template": source.template, "document_font": source.document_font,
                   "section_order": list(source.section_order or [])}
     with transaction.atomic():
+        locked = TailorRun.objects.select_for_update().get(pk=run.pk)
+        if locked.result_resume_id:  # another worker saved it first
+            run.result, run.result_resume = locked.result, locked.result_resume
+            return run.result_resume
         resume = Resume.objects.create(
             user=run.user,
             title=f"Tailored: {run.job_title}"[:RESUME_TITLE_MAX],
-            content=serializer.validated_data,
+            content=content,
             **extras,
         )
         removed = list(state.get("removed") or [])

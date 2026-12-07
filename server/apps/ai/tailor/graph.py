@@ -7,10 +7,17 @@ The model calls live in `calls.py`; this module only routes between them and kee
 up on the `calls` module at run time, so tests can replace them.
 
 Pauses. `ask` calls `interrupt({"questions": [...]})`. The run layer saves the person's answers to the bank, then
-resumes with `Command(resume={"entries": [...], "declined_topics": [...]})`: the refreshed bank (in `entry_dicts`
-shape) and the topics the person said they have no experience with. `ask` only refreshes `entries`, adds the
-declined topics to the ones it has, and clears `questions`; the next node is always `rewrite`. On resume LangGraph
-runs `ask` again from its start, so nothing before the `interrupt` call has a side effect.
+resumes with `Command(resume={"entries": [...], "declined_topics": [...], "declined_ids": [...]})`: the refreshed
+bank (in `entry_dicts` shape), the gap topics the person said they have no experience with, and the id of every
+question they declined. A declined question means something different for each kind:
+
+    gap       no experience: its topic joins `declined_topics`, and the rewrite never claims it
+    number    no figure: an `answer_notes` line says to keep that entry's claim and add no figure to it
+    conflict  not settled: an `answer_notes` line says the bank stands, so correct or drop the claim
+
+Only `declined_topics` feeds the "never claim it" rule. `ask` refreshes `entries`, records the declines, and clears
+`questions`; the next node is always `rewrite`. On resume LangGraph runs `ask` again from its start, so nothing
+before the `interrupt` call has a side effect.
 
 The rewrite loop. At most MAX_REWRITES rewrites per run. Fact-check questions pause the run only before the last
 rewrite; after it, every flagged claim is removed from the draft (never rewritten) and listed in `removed`. If the
@@ -25,7 +32,6 @@ bank, draft, or answer text.
 from __future__ import annotations
 
 import copy
-import re
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -35,7 +41,6 @@ from . import calls
 
 MAX_REWRITES = 2
 _TOPIC_CHARS = 40
-_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 class Question(TypedDict):
@@ -63,11 +68,14 @@ class TailorState(TypedDict, total=False):
     initial_ids: list[str]  # the bank's ids when the run started, so entries added by answers can be told apart
     selected_ids: list[str]
     questions: list[Question]
-    declined_topics: list[str]
+    declined_topics: list[str]  # declined gap questions: no experience, never claim it
+    answer_notes: list[str]  # declined number and conflict questions: a rewrite note each, on every rewrite
     notes: list[str]  # the notes the latest rewrite got
+    shown_ids: list[str]  # the bounded entries the latest rewrite saw; its fact-check and score see the same
     draft: Draft | None
     findings: list[dict]  # the latest fact-check's: {"claim", "problem", "entry_id", "question", "question_id",
-    # "topic"}; question_id and topic are set when that finding's question was put to the person
+    # "topic", "declined"}; question_id and topic are set when that finding's question was put to the person, and
+    # declined when the person declined it
     removed: list[str]  # claims taken out of the draft because the bank doesn't support them
     rewrites: int
     match_score: int | None
@@ -86,7 +94,9 @@ def initial_state(posting: str, entries: list[dict], *, visitor_id: int | None) 
         "selected_ids": [],
         "questions": [],
         "declined_topics": [],
+        "answer_notes": [],
         "notes": [],
+        "shown_ids": [],
         "draft": None,
         "findings": [],
         "removed": [],
@@ -121,74 +131,117 @@ def _topic(text) -> str:
     return topic.strip()
 
 
+def _new_ids(state: TailorState) -> list[str]:
+    """The entries added during the run (answers): never dropped when the bank is bounded."""
+    initial = set(state.get("initial_ids") or [])
+    return [e["id"] for e in state.get("entries") or [] if e["id"] not in initial]
+
+
 def _rewrite_entries(state: TailorState) -> list[dict]:
-    """What rewrite and score see: the selected entries, any entry added during the run (an answer), and the facts
-    about a selected entry. With nothing selected, the whole bank (a rewrite from nothing would be empty)."""
+    """What a rewrite cycle draws on: the selected entries, any entry added during the run (an answer), the facts
+    about a selected entry, and the parent of every fact in the set (a fact is never shown without it). With nothing
+    selected, the whole bank (a rewrite from nothing would be empty)."""
     entries = state.get("entries") or []
     by_id = {e["id"]: e for e in entries}
     selected = [i for i in state.get("selected_ids") or [] if i in by_id]
     if not selected:
         return list(entries)
-    initial, chosen = set(state.get("initial_ids") or []), set(selected)
+    chosen = set(selected)
     ids = list(selected)
-    ids += [e["id"] for e in entries if e["id"] not in initial]
+    ids += _new_ids(state)
     ids += [e["id"] for e in entries if e.get("kind") == "fact" and e.get("parent_id") in chosen]
+    ids += [by_id[i]["parent_id"] for i in list(ids) if by_id[i].get("parent_id") in by_id]
     return [by_id[i] for i in dict.fromkeys(ids)]
 
 
-def remove_claims(draft: Draft | None, claims: list[str]) -> tuple[Draft, list[str]]:
-    """The draft without `claims`, and the claims removed (each once). A claim whose text equals a bullet's or a
-    skill's (whitespace aside) removes it; any other claim is a summary claim, so the summary sentences holding it
-    (case-insensitive) go, or the whole summary when no single sentence does. Roles left with no bullets are dropped.
-    The draft passed in is not changed."""
-    out = copy.deepcopy(draft) if draft else {"summary": "", "roles": [], "skills": []}
+def _cycle_entries(state: TailorState) -> list[dict]:
+    """The one bounded set a rewrite cycle uses: `_rewrite_entries` cut to TAILOR_BANK_MAX_CHARS, keeping the answers.
+    `rewrite` computes it and stores its ids in `shown_ids`; `fact_check` and `score` reuse those ids, so all three
+    see the same entries (the bank can't change between them: a pause only comes after `fact_check`)."""
+    entries = state.get("entries") or []
+    if state.get("shown_ids"):
+        by_id = {e["id"]: e for e in entries}
+        return [by_id[i] for i in state["shown_ids"] if i in by_id]
+    return calls._bounded(_rewrite_entries(state), selected_ids=state.get("selected_ids"),
+                          keep_ids=_new_ids(state))
+
+
+def remove_claims(draft: Draft | None, claims: list) -> tuple[Draft, list[str]]:
+    """The draft without `claims`, and the claims removed (each listed once; every finding's targets are removed even
+    when two findings share a claim). A claim is a fact-check finding (a dict whose
+    `targets` from `calls.resolve_claim` are removed as given) or a plain string (resolved here by its text, against
+    the draft as it came in, so two claims about one line never spill onto another). A line target removes every
+    bullet and skill with that text; a summary target removes the summary sentences holding it (case-insensitive), or
+    the whole summary when no single sentence does. Roles left with no bullets are dropped. The draft passed in is not
+    changed."""
+    original = copy.deepcopy(draft) if draft else {"summary": "", "roles": [], "skills": []}
+    out = copy.deepcopy(original)
     removed, seen = [], set()
-    for claim in claims:
+    for item in claims:
+        finding = item if isinstance(item, dict) else {"claim": item}
+        claim = finding.get("claim") if isinstance(finding.get("claim"), str) else ""
+        targets = finding.get("targets")
         key = _norm(claim)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        removed.append(claim)
-        hit = False
-        for role in out.get("roles") or []:
-            kept = [b for b in role.get("bullets") or [] if _norm(b.get("text")) != key]
-            hit = hit or len(kept) != len(role.get("bullets") or [])
-            role["bullets"] = kept
-        skills = [s for s in out.get("skills") or [] if _norm(s.get("text")) != key]
-        hit = hit or len(skills) != len(out.get("skills") or [])
-        out["skills"] = skills
-        if not hit:
-            summary = _norm(out.get("summary"))
-            sentences = _SENTENCE_RE.split(summary) if summary else []
-            kept = [s for s in sentences if key.casefold() not in s.casefold()]
-            out["summary"] = " ".join(kept) if len(kept) < len(sentences) else ""
+        if key and key not in seen:  # each claim is listed once, but every finding's targets are removed
+            seen.add(key)
+            removed.append(claim)
+        if not isinstance(targets, list):
+            targets = calls.resolve_claim(claim, original) if key else []
+        for target in targets:
+            if not (isinstance(target, (list, tuple)) and len(target) == 2):
+                continue
+            kind, text = target
+            if kind == "line":
+                line = calls._claim_key(_norm(text))
+                for role in out.get("roles") or []:
+                    role["bullets"] = [b for b in role.get("bullets") or []
+                                       if calls._claim_key(_norm(b.get("text"))) != line]
+                out["skills"] = [s for s in out.get("skills") or []
+                                 if calls._claim_key(_norm(s.get("text"))) != line]
+            elif kind == "summary":
+                sentences = calls.summary_sentences(out.get("summary") or "")
+                kept = [s for s in sentences if _norm(text).casefold() not in s.casefold()]
+                out["summary"] = " ".join(kept) if len(kept) < len(sentences) else ""
     out["roles"] = [r for r in out.get("roles") or [] if r.get("bullets")]
     return out, removed
 
 
-def _finding_note(finding: dict, declined: set[str]) -> str:
+def _finding_note(finding: dict) -> str:
     claim = finding.get("claim") or ""
     if finding.get("problem") == "conflict":
         entry = f"entry {finding['entry_id']}" if finding.get("entry_id") else "the bank"
         note = f'Fact-check: "{claim}" conflicts with {entry}. Follow the bank.'
     else:
         note = f'Fact-check: no bank entry supports "{claim}". Leave it out, or say only what the entries state.'
-    if finding.get("question_id"):
-        if finding.get("topic") in declined:
-            note += " The person said they have no experience with this, so do not claim it."
-        else:
-            note += " The person answered a question about it; their answer is now in the bank, so follow it."
+    if finding.get("question_id") and not finding.get("declined"):
+        note += " The person answered a question about it; their answer is now in the bank, so follow it."
     return note
 
 
 def _notes(state: TailorState) -> list[str]:
-    """Rewrite notes: one line per fact-check finding, one per declined topic (on every rewrite), then the score's
-    advice. Empty on a first rewrite with nothing declined."""
-    declined = state.get("declined_topics") or []
-    lines = [_finding_note(f, set(declined)) for f in state.get("findings") or []]
-    lines += [f'The person said they have no experience with "{t}". Do not claim it.' for t in declined]
+    """Rewrite notes: one line per fact-check finding (the first MAX_FINDINGS), one per declined topic and one per
+    answer note (on every rewrite), then the score's advice. Empty on a first rewrite with nothing declined."""
+    findings = (state.get("findings") or [])[: calls.MAX_FINDINGS]  # every finding is removed; ten become notes
+    lines = [_finding_note(f) for f in findings]
+    lines += [f'The person said they have no experience with "{t}". Do not claim it.'
+              for t in state.get("declined_topics") or []]
+    lines += list(state.get("answer_notes") or [])
     lines += [f"Scoring advice: {a}" for a in state.get("advice") or []]
     return lines
+
+
+def _declined_note(question: dict, by_id: dict[str, dict], findings: list[dict]) -> str | None:
+    """The rewrite note for a declined number or conflict question (a gap's topic is declined instead)."""
+    if question.get("kind") == "number":
+        entry = by_id.get(question.get("entry_id")) or {}
+        title = _norm(entry.get("title")) or question.get("topic") or "this entry"
+        return (f'The person has no figure for "{title}". Do not add a figure to that entry\'s claim; keep it '
+                "qualitative.")
+    if question.get("kind") == "conflict":
+        claim = next((f.get("claim") for f in findings if f.get("question_id") == question.get("id")), None)
+        claim = _norm(claim) or question.get("topic") or ""
+        return f'The person did not settle "{claim}". The bank stands: correct or drop that claim.'
+    return None
 
 
 def _draft_counts(draft: Draft | None) -> tuple[int, int, int]:
@@ -209,9 +262,9 @@ def select(state: TailorState) -> dict:
 
 
 def find_gaps(state: TailorState) -> dict:
-    questions = calls.find_gaps(state.get("entries") or [], state["posting"], visitor_id=state.get("visitor_id"))[
-        "questions"
-    ]
+    entries = calls._bounded(state.get("entries") or [], selected_ids=state.get("selected_ids"),
+                             keep_ids=_new_ids(state))
+    questions = calls.find_gaps(entries, state["posting"], visitor_id=state.get("visitor_id"))["questions"]
     summary = f"Found {_plural(len(questions), 'question')} to ask" if questions else "Found nothing to ask"
     return {"questions": questions, "last_step": _step("find_gaps", summary)}
 
@@ -224,35 +277,58 @@ def ask(state: TailorState) -> dict:
     if not isinstance(entries, list):
         entries = state.get("entries") or []
     entries = [e for e in entries if isinstance(e, dict) and isinstance(e.get("id"), str)]
+    declined_ids = {i for i in answer.get("declined_ids") or [] if isinstance(i, str)}
+    topics = [t for t in (_topic(raw) for raw in answer.get("declined_topics") or []) if t]
     declined = list(state.get("declined_topics") or [])
-    for raw in answer.get("declined_topics") or []:
-        topic = _topic(raw)
-        if topic and topic not in declined:
+    notes = list(state.get("answer_notes") or [])
+    findings = [dict(f) for f in state.get("findings") or []]
+    by_id = {e["id"]: e for e in entries}
+    # A declined question is one named in `declined_ids`; only a payload without them (an old one) names declined
+    # questions by topic. Each is handled by its kind.
+    if "declined_ids" in answer:
+        skipped = [q for q in questions if q.get("id") in declined_ids]
+    else:
+        skipped = [q for q in questions if _topic(q.get("topic")) in topics]
+    for question in skipped:
+        if question.get("kind") == "gap":
+            topics.append(_topic(question.get("topic")))
+        else:
+            note = _declined_note(question, by_id, findings)
+            if note and note not in notes:
+                notes.append(note)
+        for finding in findings:
+            if finding.get("question_id") == question.get("id"):
+                finding["declined"] = True
+    # A listed topic that names only a number or conflict question here belongs to that question: no "never claim".
+    gaps = {_topic(q.get("topic")) for q in questions if q.get("kind") == "gap"}
+    not_gaps = {_topic(q.get("topic")) for q in questions if q.get("kind") != "gap"} - gaps
+    for topic in topics:
+        if topic and topic not in declined and topic not in not_gaps:
             declined.append(topic)
-    skipped = sum(1 for q in questions if q.get("topic") in declined)
-    summary = f"Got answers to {len(questions) - skipped} of {_plural(len(questions), 'question')}"
-    return {"entries": entries, "declined_topics": declined, "questions": [], "last_step": _step("ask", summary)}
+    summary = f"Got answers to {len(questions) - len(skipped)} of {_plural(len(questions), 'question')}"
+    return {"entries": entries, "declined_topics": declined, "answer_notes": notes, "findings": findings,
+            "questions": [], "last_step": _step("ask", summary)}
 
 
 def rewrite(state: TailorState) -> dict:
     notes = _notes(state)
-    draft = calls.rewrite(_rewrite_entries(state), state["posting"], notes, visitor_id=state.get("visitor_id"))[
-        "draft"
-    ]
+    shown = _cycle_entries({**state, "shown_ids": []})  # a new cycle: bound the current bank afresh
+    draft = calls.rewrite(shown, state["posting"], notes, visitor_id=state.get("visitor_id"))["draft"]
     rewrites = (state.get("rewrites") or 0) + 1
     roles, bullets, skills = _draft_counts(draft)
     summary = (f"Wrote draft {rewrites}: {_plural(roles, 'role')}, {_plural(bullets, 'bullet')}, "
                f"{_plural(skills, 'skill')}")
-    return {"draft": draft, "notes": notes, "rewrites": rewrites, "advice": [], "last_step": _step("rewrite", summary)}
+    return {"draft": draft, "notes": notes, "rewrites": rewrites, "advice": [], "shown_ids": [e["id"] for e in shown],
+            "last_step": _step("rewrite", summary)}
 
 
 def fact_check(state: TailorState) -> dict:
     draft = state.get("draft") or {"summary": "", "roles": [], "skills": []}
     rewrites = state.get("rewrites") or 0
-    raw = calls.fact_check(state.get("entries") or [], draft, visitor_id=state.get("visitor_id"))["findings"]
+    raw = calls.fact_check(_cycle_entries(state), draft, visitor_id=state.get("visitor_id"))["findings"]
     findings = [{**f, "question_id": None, "topic": None} for f in raw]
     if rewrites >= MAX_REWRITES:
-        draft, removed = remove_claims(draft, [f["claim"] for f in findings])
+        draft, removed = remove_claims(draft, findings)
         summary = (f"Removed {_plural(len(removed), 'claim')} the bank doesn't support" if removed
                    else "Every claim traces to the bank")
         return {"draft": draft, "findings": findings, "removed": removed, "questions": [],
@@ -281,7 +357,7 @@ def fact_check(state: TailorState) -> dict:
 
 def score(state: TailorState) -> dict:
     result = calls.score(state.get("draft") or {"summary": "", "roles": [], "skills": []}, state["posting"],
-                         visitor_id=state.get("visitor_id"), entries=_rewrite_entries(state))
+                         visitor_id=state.get("visitor_id"), entries=_cycle_entries(state))
     verdict = "good enough" if result["good_enough"] else "could be stronger"
     return {
         "match_score": result["match_score"],
@@ -296,7 +372,7 @@ def finish(state: TailorState) -> dict:
     update: dict = {}
     if rewrites < MAX_REWRITES and state.get("findings"):
         # The first draft was good enough, but the fact-check flagged claims in it: they go, as after a last rewrite.
-        draft, removed = remove_claims(state.get("draft"), [f["claim"] for f in state["findings"]])
+        draft, removed = remove_claims(state.get("draft"), state["findings"])
         update = {"draft": draft, "removed": removed}
     removed = update.get("removed", state.get("removed") or [])
     summary = f"Finished after {_plural(rewrites, 'rewrite')}"

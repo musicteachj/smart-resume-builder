@@ -59,7 +59,7 @@ def _ans(id=QID, yes=True, text="Used it daily."):
 def test_declined_answer_saves_no_claim(user):
     run = _run(user, questions=[_q()])
     payload = runs.apply_answers(run, [_ans(yes=False, text="ignored")])
-    assert payload == {"entries": [], "declined_topics": ["Terraform"]}
+    assert payload == {"entries": [], "declined_topics": ["Terraform"], "declined_ids": [QID]}
     assert not BankEntry.objects.filter(user=user).exists()
     run.refresh_from_db()
     assert run.pending_questions == []
@@ -70,7 +70,7 @@ def test_answer_saves_entry_with_provenance(user, role):
     payload = runs.apply_answers(run, [_ans(text="  Used it daily.  ")])
     entry = BankEntry.objects.get(user=user, kind="fact")
     assert (entry.title, entry.detail, entry.parent_id, entry.source) == ("Terraform", "Used it daily.", None, "answer")
-    assert entry.source_note == f'Answered {timezone.localdate().isoformat()} for "Platform Engineer"'
+    assert entry.source_note == f'Answered {timezone.localdate().isoformat()} for "Platform Engineer": Do you have it?'
     assert entry.position == 1
     assert payload["declined_topics"] == []
     assert [e["id"] for e in payload["entries"]] == [str(role.id), str(entry.id)]
@@ -82,7 +82,7 @@ def test_number_question_attaches_to_existing_entry_only(user, role):
     run = _run(user, questions=questions)
     runs.apply_answers(run, [_ans("a", text="8"), _ans("b", text="x"), _ans("c", text="y")])
     parents = {e.title: e.parent_id for e in BankEntry.objects.filter(kind="fact")}
-    assert parents == {"Team size": role.id, "Gone": None, "Kafka": None}
+    assert parents == {"Figure for Backend Engineer": role.id, "Correction": None, "Kafka": None}
 
 
 def test_unknown_question_id_is_400(user):
@@ -174,12 +174,11 @@ def test_save_result_without_source_uses_empty_sections_and_clamps_title(user, s
     assert len(resume.title) == 100
 
 
-def test_save_result_raises_on_invalid_content(user, source, role):
+def test_save_result_clamps_an_over_long_summary_instead_of_failing(user, source, role):
     state = _state(role)
     state["draft"]["summary"] = "x" * 1001
-    with pytest.raises(ValidationError):
-        runs.save_result(_run(user, source), state)
-    assert Resume.objects.filter(title__startswith="Tailored").count() == 0
+    resume = runs.save_result(_run(user, source), state)
+    assert resume.content["summary"] == "x" * 1000
 
 
 def test_job_title_from():
@@ -235,3 +234,111 @@ def test_checkpoint_failure_is_logged_not_raised(user, monkeypatch, caplog):
     monkeypatch.setattr(checkpoints, "delete_thread", boom)
     _run(user).delete()
     assert "Could not delete the checkpoint thread" in caplog.text
+
+
+# --- Fix B3: what a declined answer means --------------------------------------------------------------------
+
+def test_only_a_declined_gap_question_becomes_a_declined_topic(user, role):
+    questions = [_q("g", "gap", "kubernetes"), _q("n", "number", "search speed", str(role.id)),
+                 _q("c", "conflict", "led a team of 8", str(role.id))]
+    run = _run(user, questions=questions)
+    payload = runs.apply_answers(run, [_ans("n", yes=False)])
+    assert payload["declined_topics"] == ["kubernetes"]
+    assert payload["declined_ids"] == ["g", "n", "c"]
+
+
+# --- Fix B4: what an answer saves ------------------------------------------------------------------------------
+
+def test_answers_save_a_label_the_answer_and_the_question(user, role):
+    questions = [
+        {"id": "g", "kind": "gap", "topic": "terraform", "entry_id": None,
+         "text": "The posting asks for Terraform. Have you used it?"},
+        {"id": "n", "kind": "number", "topic": "search speed", "entry_id": str(role.id),
+         "text": "How much faster was search?"},
+        {"id": "c", "kind": "conflict", "topic": "led a team of 8 engineers to rebuild", "entry_id": str(role.id),
+         "text": "How many people did you lead?"},
+    ]
+    run = _run(user, questions=questions)
+    runs.apply_answers(run, [_ans("g", text="Two years, for AWS accounts."), _ans("n", text="From 2 s to 300 ms."),
+                             _ans("c", text="5, and I co-led.")])
+    facts = {e.title: e for e in BankEntry.objects.filter(kind="fact")}
+    assert set(facts) == {"Terraform", "Figure for Backend Engineer", "Correction for Backend Engineer"}
+    day = timezone.localdate().isoformat()
+    gap = facts["Terraform"]
+    assert (gap.detail, gap.parent_id) == ("Two years, for AWS accounts.", None)
+    assert gap.source_note == (f'Answered {day} for "Platform Engineer": '
+                               "The posting asks for Terraform. Have you used it?")
+    figure = facts["Figure for Backend Engineer"]
+    assert (figure.detail, figure.parent_id) == ("From 2 s to 300 ms.", role.id)
+    assert figure.source_note == f'Answered {day} for "Platform Engineer": How much faster was search?'
+    correction = facts["Correction for Backend Engineer"]
+    assert (correction.detail, correction.parent_id) == ("5, and I co-led.", role.id)
+    assert correction.source_note.endswith(": How many people did you lead?")
+    assert not BankEntry.objects.filter(title__icontains="team of 8").exists()  # the draft's claim is never a title
+
+
+def test_answer_title_and_source_note_are_clamped(user):
+    long_role = BankEntry.objects.create(user=user, kind="role", title="R" * runs.ENTRY_TITLE_MAX, position=0)
+    question = {"id": "n", "kind": "number", "topic": "speed", "entry_id": str(long_role.id), "text": "Q" * 300}
+    run = _run(user, questions=[question], title="J" * runs.JOB_TITLE_MAX)
+    runs.apply_answers(run, [_ans("n", text="About 40%.")])
+    fact = BankEntry.objects.get(kind="fact")
+    assert len(fact.title) <= runs.ENTRY_TITLE_MAX and fact.title.startswith("Figure for RRR")
+    assert len(fact.source_note) <= runs.SOURCE_NOTE_MAX and fact.source_note.startswith("Answered ")
+    fact.full_clean()
+
+
+# --- Fix B6: save_result can never fail validation on a paid run ----------------------------------------------
+
+def test_save_result_clamps_every_field_to_the_resume_limits(user, source):
+    title_max = BankEntry._meta.get_field("title").max_length
+    org_max = BankEntry._meta.get_field("organization").max_length
+    role = BankEntry.objects.create(user=user, kind="role", title="T" * title_max, organization="O" * org_max,
+                                    location="L" * 120, start_date="2022", end_date="2023-1", position=0)
+    bullets = [{"text": f"Bullet {i} " + "b" * 600, "entry_ids": [str(role.id)]} for i in range(15)]
+    state = {"draft": {
+        "summary": "A sentence that is long enough. " * 60,
+        "roles": [{"entry_id": str(role.id), "bullets": bullets}] * 25,
+        "skills": [{"text": "s" * 80, "entry_ids": []}] + [{"text": f"Skill {i}", "entry_ids": []} for i in range(70)],
+    }, "removed": [], "match_score": 70, "findings": []}
+    resume = runs.save_result(_run(user, source), state)
+    c = resume.content
+    assert 0 < len(c["summary"]) <= 1000 and c["summary"].endswith(".")
+    assert len(c["workExperience"]) == 20
+    job = c["workExperience"][0]
+    assert len(job["position"]) <= 120 and len(job["company"]) <= 120 and len(job["location"]) <= 120
+    assert job["startDate"] == "" and job["endDate"] is None  # not YYYY-MM: left blank rather than refused
+    assert len(job["bullets"]) == 12 and all(len(b) <= 500 for b in job["bullets"])
+    assert len(c["skills"]) == 60 and all(len(s) <= 60 for s in c["skills"]) and "s" * 60 not in c["skills"]
+
+
+def test_save_result_drops_a_copied_section_that_no_longer_validates(user, role):
+    content = _content()
+    content["education"][0]["school"] = "S" * 300  # saved under older limits
+    old = Resume.objects.create(user=user, title="Old", content=content)
+    resume = runs.save_result(_run(user, old), _state(role))
+    assert resume.content["education"] == []
+    assert resume.content["projects"] == content["projects"]
+
+
+def test_save_result_is_idempotent(user, source, role):
+    run = _run(user, source)
+    stale = TailorRun.objects.get(pk=run.pk)  # a second worker's copy, read before the first one saved
+    first = runs.save_result(run, _state(role))
+    assert runs.save_result(run, _state(role)) == first
+    assert runs.save_result(stale, _state(role)) == first
+    assert Resume.objects.filter(title__startswith="Tailored").count() == 1
+
+
+# --- Fix B round 2: an answer about a fact attaches to that fact's parent ---------------------------------------
+
+def test_answer_about_a_fact_attaches_to_the_facts_parent(user, role):
+    fact = BankEntry.objects.create(user=user, kind="fact", title="Team size", detail="Team of 8.", parent=role)
+    loose = BankEntry.objects.create(user=user, kind="fact", title="Loose", detail="No parent.")
+    questions = [_q("c", "conflict", "team of 8", str(fact.id)), _q("n", "number", "speed", str(loose.id))]
+    run = _run(user, questions=questions)
+    runs.apply_answers(run, [_ans("c", text="It was 5."), _ans("n", text="2x faster.")])
+    correction = BankEntry.objects.get(detail="It was 5.")
+    assert (correction.parent_id, correction.title) == (role.id, "Correction for Backend Engineer")
+    figure = BankEntry.objects.get(detail="2x faster.")
+    assert figure.parent_id is None

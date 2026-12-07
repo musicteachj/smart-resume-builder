@@ -307,9 +307,10 @@ def test_each_call_sees_the_right_entries(monkeypatch):
     assert _ids(fake.seen("gaps")["entries"]) == everything
     expected = {ROLE, SKILL, FACT, NEW}  # selected, plus a fact about a selected role, plus the new answer
     for n in (0, 1):
+        # Rewrite, fact-check, and score see one bounded set, computed once per rewrite.
         assert _ids(fake.seen("rewrite", n)["entries"]) == expected
-        assert _ids(fake.seen("score", n)["entries"]) == expected
-        assert _ids(fake.seen("fact_check", n)["entries"]) == everything | {NEW}
+        assert fake.seen("fact_check", n)["entries"] == fake.seen("rewrite", n)["entries"]
+        assert fake.seen("score", n)["entries"] == fake.seen("rewrite", n)["entries"]
 
 
 def test_empty_selection_falls_back_to_the_whole_bank(monkeypatch):
@@ -337,15 +338,19 @@ def test_rewrite_notes_combine_findings_declined_topics_and_advice(monkeypatch):
     _start(app, config)
     out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": ["kubernetes"]}), config)
     topic = out["__interrupt__"][0].value["questions"][0]["topic"]
-    app.invoke(Command(resume={"entries": _bank(), "declined_topics": [topic]}), config)
+    final = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [topic]}), config)
 
     first, second = fake.seen("rewrite", 0)["notes"], fake.seen("rewrite", 1)["notes"]
     assert len(first) == 1 and "kubernetes" in first[0]
     joined = "\n".join(second)
     assert "Led a team of 9." in joined
-    assert any(claim in line and "no experience" in line for line in second)  # the person declined its question
-    assert any("kubernetes" in line for line in second)
-    assert len(second) == 4  # two findings, two declined topics
+    # The person declined the conflict question (an old-style payload names its topic): the bank stands, and the
+    # claim is not treated as experience they lack.
+    assert any(claim in line and "bank stands" in line for line in second)
+    assert not any(claim in line and "no experience" in line for line in second)
+    assert final["declined_topics"] == ["kubernetes"]
+    assert any("kubernetes" in line and "no experience" in line for line in second)
+    assert len(second) == 4  # two findings, one declined topic, one answer note
 
 
 def test_rewrite_notes_carry_score_advice(monkeypatch):
@@ -500,3 +505,133 @@ def test_pause_and_resume_through_the_postgres_saver(monkeypatch):
     assert out["declined_topics"] == ["terraform"]
     assert out["draft"] == _draft()
     checkpoints.delete_thread(config["configurable"]["thread_id"])
+
+
+# --- Fix B1: removal finds the right line ---------------------------------------------------------------------
+
+def test_remove_claims_paraphrased_bullet_removes_that_bullet_not_the_summary():
+    draft = _draft(bullets=["Built billing APIs in Python.", "Ran Kubernetes clusters for 40 services."])
+    out, removed = graph.remove_claims(draft, ["Ran Kubernetes clusters"])
+    assert [b["text"] for b in out["roles"][0]["bullets"]] == ["Built billing APIs in Python."]
+    assert out["summary"] == draft["summary"]
+    assert removed == ["Ran Kubernetes clusters"]
+
+
+def test_remove_claims_paraphrase_of_a_summary_sentence_removes_that_sentence():
+    draft = _draft(summary="Backend engineer who ships Python services. Ran Kubernetes for a global team.")
+    out, _ = graph.remove_claims(draft, ["Managed Kubernetes for a global platform team"])
+    assert out["summary"] == "Backend engineer who ships Python services."
+    assert [b["text"] for b in out["roles"][0]["bullets"]] == ["Built billing APIs in Python.",
+                                                              "Cut deploy time from 40 to 12 minutes."]
+
+
+def test_an_eleventh_finding_after_the_last_rewrite_is_still_removed(monkeypatch):
+    bullets = [f"Shipped feature number {i} to production." for i in range(12)]
+    findings = [_finding(text) for text in bullets[:11]]
+    Calls(monkeypatch, drafts=[_draft(bullets=bullets)], findings=[[], findings], scores=[BAD, BAD])
+    out = _start(_graph(), _config())
+    assert [b["text"] for b in out["draft"]["roles"][0]["bullets"]] == [bullets[11]]
+    assert len(out["removed"]) == 11
+
+
+def test_rewrite_notes_list_at_most_ten_findings(monkeypatch):
+    findings = [_finding(f"Claim number {i}.") for i in range(15)]
+    fake = Calls(monkeypatch, findings=[findings, []], scores=[BAD])
+    _start(_graph(), _config())
+    notes = fake.seen("rewrite", 1)["notes"]
+    assert sum(1 for line in notes if line.startswith("Fact-check:")) == calls.MAX_FINDINGS
+
+
+# --- Fix B3: what a declined answer means ---------------------------------------------------------------------
+
+def test_declined_number_question_keeps_the_claim_without_a_figure(monkeypatch):
+    question = _question("search speed", kind="number", entry_id=ROLE)
+    fake = Calls(monkeypatch, questions=[question])
+    app, config = _graph(), _config()
+    _start(app, config)
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": [question["id"]]}),
+                     config)
+    assert out["declined_topics"] == []
+    notes = fake.seen("rewrite")["notes"]
+    assert not any("no experience" in line for line in notes)
+    (line,) = notes
+    assert "Backend Engineer" in line and "figure" in line and "qualitative" in line
+    assert out["answer_notes"] == [line]
+
+
+def test_declined_conflict_question_means_the_bank_stands(monkeypatch):
+    claim = "Led a team of 8 engineers to rebuild the billing platform."
+    fake = Calls(monkeypatch, findings=[[_finding(claim, "conflict", ROLE, "How many people did you lead?")], []])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    (question,) = out["__interrupt__"][0].value["questions"]
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": [question["id"]]}),
+                     config)
+    assert out["declined_topics"] == []
+    notes = fake.seen("rewrite", 1)["notes"]
+    assert not any("no experience" in line for line in notes)
+    assert any(claim in line and "bank stands" in line for line in notes), notes
+    assert not any("answered" in line for line in notes)
+
+
+def test_declined_gap_question_by_id_is_a_declined_topic(monkeypatch):
+    question = _question("kubernetes")
+    fake = Calls(monkeypatch, questions=[question])
+    app, config = _graph(), _config()
+    _start(app, config)
+    updates = list(app.stream(Command(resume={"entries": _bank(), "declined_ids": [question["id"]]}), config,
+                              stream_mode="updates"))
+    assert app.get_state(config).values["declined_topics"] == ["kubernetes"]
+    assert any("kubernetes" in line and "no experience" in line for line in fake.seen("rewrite")["notes"])
+    assert updates[0]["ask"]["last_step"]["summary"] == "Got answers to 0 of 1 question"
+
+
+# --- Fix B5: one bounded set per rewrite ------------------------------------------------------------------------
+
+def _big_bank():
+    return [_entry(f"00000000-0000-4000-8000-{i:012d}", "role", f"Role {i}", organization="Org",
+                   bullets=[f"Did thing {i}-{b} " + "x" * 120 for b in range(3)]) for i in range(300)]
+
+
+def test_rewrite_fact_check_and_score_see_one_bounded_set_with_the_answers(monkeypatch):
+    assert settings.TAILOR_BANK_MAX_CHARS == 24000  # the default, which 300 roles pass
+    bank = _big_bank()
+    question = _question("speed", kind="number", entry_id=bank[-1]["id"])
+    fake = Calls(monkeypatch, selected=[], questions=[question], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config, bank)
+    answer = _entry(NEW, "fact", "Figure for Role 299", detail="40% faster.", parent_id=bank[-1]["id"])
+    app.invoke(Command(resume={"entries": bank + [answer], "declined_topics": []}), config)
+    for n in (0, 1):
+        seen = [e["id"] for e in fake.seen("rewrite", n)["entries"]]
+        assert seen == [e["id"] for e in fake.seen("fact_check", n)["entries"]]
+        assert seen == [e["id"] for e in fake.seen("score", n)["entries"]]
+        assert NEW in seen and bank[-1]["id"] in seen  # the answer, and its parent with it
+        assert len(seen) < 301
+        assert len(calls.bank_block(fake.seen("rewrite", n)["entries"])) <= settings.TAILOR_BANK_MAX_CHARS
+
+
+def test_a_new_fact_reaches_the_rewrite_with_its_parent(monkeypatch):
+    question = _question("tickets", kind="number", entry_id=OLD_ROLE)
+    fake = Calls(monkeypatch, selected=[ROLE, SKILL], questions=[question])
+    app, config = _graph(), _config()
+    _start(app, config)
+    answer = _entry(NEW, "fact", "Figure for Support Engineer", detail="30 a day.", parent_id=OLD_ROLE)
+    app.invoke(Command(resume={"entries": _bank() + [answer], "declined_topics": []}), config)
+    assert {NEW, OLD_ROLE} <= _ids(fake.seen("rewrite")["entries"])
+
+
+# --- Fix B round 2 ----------------------------------------------------------------------------------------------
+
+def test_declined_ids_decide_alone_when_present(monkeypatch):
+    gap, number = _question("search"), _question("search", kind="number", entry_id=ROLE)
+    fake = Calls(monkeypatch, questions=[gap, number])
+    app, config = _graph(), _config()
+    _start(app, config)
+    # The gap is declined; the number question (same topic) was answered.
+    app.invoke(Command(resume={"entries": _bank(), "declined_topics": ["search"], "declined_ids": [gap["id"]]}),
+               config)
+    state = app.get_state(config).values
+    assert state["declined_topics"] == ["search"]
+    assert state["answer_notes"] == []  # no "no figure" note for the answered number question
+    assert not any("figure" in line for line in fake.seen("rewrite")["notes"])
