@@ -12,7 +12,7 @@ bank (in `entry_dicts` shape), the gap topics the person said they have no exper
 question they declined. A declined question means something different for each kind:
 
     gap       no experience: its topic joins `declined_topics`, and the rewrite never claims it
-    number    no figure: an `answer_notes` line says to keep that entry's claim and add no figure to it
+    number    no figure: an `answer_notes` line says to add no new figure for it and keep the figures the bank states
     conflict  not settled: an `answer_notes` line says the bank stands, so correct or drop the claim
 
 Only `declined_topics` feeds the "never claim it" rule. `ask` refreshes `entries`, records the declines, and clears
@@ -231,12 +231,20 @@ def _notes(state: TailorState) -> list[str]:
 
 
 def _declined_note(question: dict, by_id: dict[str, dict], findings: list[dict]) -> str | None:
-    """The rewrite note for a declined number or conflict question (a gap's topic is declined instead)."""
+    """The rewrite note for a declined number or conflict question (a gap's topic is declined instead).
+
+    A number question's entry is often a whole role, so the note names what the figure was for and says the figures
+    the bank already states stay: "keep that entry qualitative" made the rewrite strip a role's existing figures."""
     if question.get("kind") == "number":
         entry = by_id.get(question.get("entry_id")) or {}
-        title = _norm(entry.get("title")) or question.get("topic") or "this entry"
-        return (f'The person has no figure for "{title}". Do not add a figure to that entry\'s claim; keep it '
-                "qualitative.")
+        title = _norm(entry.get("title"))
+        topic = _norm(question.get("topic"))
+        if topic and title:
+            subject = f'"{topic}" under "{title}"'
+        else:
+            subject = f'"{topic or title}"' if topic or title else "this entry"
+        return (f"The person has no figure for {subject}. Do not add a new figure for it; keep every figure the bank "
+                "already states.")
     if question.get("kind") == "conflict":
         claim = next((f.get("claim") for f in findings if f.get("question_id") == question.get("id")), None)
         claim = _norm(claim) or question.get("topic") or ""

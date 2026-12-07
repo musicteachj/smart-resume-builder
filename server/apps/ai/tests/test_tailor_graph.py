@@ -8,7 +8,7 @@ from django.conf import settings
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, PregelTask, StateSnapshot
 
-from apps.ai import pricing
+from apps.ai import pricing, prompts
 from apps.ai.tailor import calls, graph, stretch
 
 ROLE = "11111111-1111-4111-8111-111111111111"
@@ -610,8 +610,26 @@ def test_declined_number_question_keeps_the_claim_without_a_figure(monkeypatch):
     notes = fake.seen("rewrite")["notes"]
     assert not any("no experience" in line for line in notes)
     (line,) = notes
-    assert "Backend Engineer" in line and "figure" in line and "qualitative" in line
+    assert '"search speed" under "Backend Engineer"' in line
+    assert "Do not add a new figure" in line and "keep every figure the bank already states" in line
+    assert "qualitative" not in line  # "keep it qualitative" stripped a role's existing figures (live eval, Stage 3)
     assert out["answer_notes"] == [line]
+
+
+def test_declined_number_question_without_a_topic_names_the_entry(monkeypatch):
+    question = _question("", kind="number", entry_id=ROLE)
+    fake = Calls(monkeypatch, questions=[question])
+    app, config = _graph(), _config()
+    _start(app, config)
+    app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": [question["id"]]}), config)
+    (line,) = fake.seen("rewrite")["notes"]
+    assert line.startswith('The person has no figure for "Backend Engineer".')
+    assert "keep every figure the bank already states" in line
+
+
+def test_rewrite_prompt_keeps_stated_figures_when_a_figure_is_declined():
+    assert "keep every figure the bank already states" in prompts.TAILOR_REWRITE
+    assert "keep the entry's claim without a number" not in prompts.TAILOR_REWRITE
 
 
 def test_declined_conflict_question_means_the_bank_stands(monkeypatch):
