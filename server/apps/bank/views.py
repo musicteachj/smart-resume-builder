@@ -82,12 +82,21 @@ class BankEntryViewSet(viewsets.ModelViewSet):
             )
         return Response(serializer.data, status=201)
 
-    def perform_update(self, serializer):
-        check_guest_write(self.request.user)
-        serializer.save(source=BankEntry.Source.EDITED)
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        check_guest_write(request.user)
+        with transaction.atomic():
+            # Serialize concurrent edits so the parent rules (a parent is never a fact, no cycles)
+            # are checked and saved as one step.
+            type(request.user).objects.select_for_update().get(pk=request.user.pk)
+            instance = self.get_object()
+            serializer = self.get_serializer(instance, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            serializer.save(source=BankEntry.Source.EDITED)
+        return Response(serializer.data)
 
     def perform_destroy(self, instance):
-        check_guest_write(self.request.user)
+        # Never blocked by the guest storage cap: deleting is how a guest frees space.
         instance.delete()
 
 

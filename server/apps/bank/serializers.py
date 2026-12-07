@@ -43,11 +43,12 @@ class BankEntrySerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         kind = attrs.get("kind", getattr(self.instance, "kind", None))
         parent = attrs.get("parent", getattr(self.instance, "parent", None))
+        if parent is not None and self.instance is not None and parent.pk == self.instance.pk:
+            raise serializers.ValidationError({"parent": "An entry cannot be its own parent."})
         if parent is not None and kind != BankEntry.Kind.FACT:
             raise serializers.ValidationError({"parent": "Only a fact can have a parent entry."})
-        if self.instance is not None and "kind" in attrs and attrs["kind"] != self.instance.kind:
-            if attrs["kind"] == BankEntry.Kind.FACT and self.instance.children.exists():
-                raise serializers.ValidationError({"kind": "An entry with facts attached cannot become a fact."})
+        if self.instance is not None and kind == BankEntry.Kind.FACT and self.instance.children.exists():
+            raise serializers.ValidationError({"kind": "An entry with facts attached cannot become a fact."})
         return attrs
 
 

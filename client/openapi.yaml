@@ -1167,10 +1167,10 @@ components:
           $ref: '#/components/schemas/BankEntryKindEnum'
         title:
           type: string
-          maxLength: 200
+          maxLength: 120
         organization:
           type: string
-          maxLength: 200
+          maxLength: 120
         location:
           type: string
           maxLength: 120
@@ -1511,10 +1511,10 @@ components:
           $ref: '#/components/schemas/BankEntryKindEnum'
         title:
           type: string
-          maxLength: 200
+          maxLength: 120
         organization:
           type: string
-          maxLength: 200
+          maxLength: 120
         location:
           type: string
           maxLength: 120
