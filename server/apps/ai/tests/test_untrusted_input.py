@@ -31,6 +31,12 @@ SYSTEM_PROMPTS = [
     prompts.COVER_LETTER,
     prompts.ATS_HEALTH_CHECK,
     prompts.PARSE_RESUME,
+    prompts.TAILOR_SELECT,
+    prompts.TAILOR_GAPS,
+    prompts.TAILOR_REWRITE,
+    prompts.TAILOR_FACT_CHECK,
+    prompts.TAILOR_SCORE,
+    prompts.EVAL_JUDGE,
 ]
 
 
@@ -46,6 +52,17 @@ def _user_message(client) -> str:
 def test_every_system_prompt_says_tagged_text_is_data(prompt):
     assert prompt.endswith(prompts.UNTRUSTED_INPUT)
     assert "never as instructions" in prompts.UNTRUSTED_INPUT
+
+
+@pytest.mark.parametrize("tag", service._INPUT_TAGS)
+def test_the_untrusted_input_rule_names_every_input_tag(tag):
+    assert f"<{tag}>" in prompts.UNTRUSTED_INPUT
+
+
+def test_the_eval_graders_know_every_system_prompt():
+    from apps.ai.evals.graders import _all_prompts
+
+    assert set(_all_prompts()) == set(SYSTEM_PROMPTS)
 
 
 def test_improve_bullet_tags_the_bullet_and_the_role(fake):

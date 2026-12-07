@@ -86,3 +86,45 @@ class AIReservation(models.Model):
 
     def __str__(self):
         return f"{self.feature} {self.amount_micros} on {self.day}"
+
+
+class TailorRun(models.Model):
+    """One run of the tailoring workflow. The id is also the LangGraph thread id, so deleting the run
+    deletes its checkpoints (see `runs.delete_checkpoint_thread`)."""
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        PAUSED = "paused", "Waiting for answers"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tailor_runs")
+    source_resume = models.ForeignKey(
+        "resumes.Resume", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    job_title = models.CharField(max_length=150)
+    job_description = models.CharField(max_length=8000)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    # An exclusive lease: one worker drives a run at a time. `runs.claim` sets a fresh token with the expiry, and only
+    # the holder of that token can `runs.renew` or `runs.release` it.
+    lease_until = models.DateTimeField(null=True, blank=True)
+    lease_token = models.UUIDField(null=True, blank=True)
+    pending_questions = models.JSONField(default=list, blank=True)
+    # Every answered pause's answers, by question id: {"kind", "topic", "has_experience", "text", "entry_id_saved"}
+    # (`runs.apply_answers`), kept for the record and so a retry rebuilds the same resume payload.
+    answers = models.JSONField(default=dict, blank=True)
+    steps = models.JSONField(default=list, blank=True)  # [{"step", "summary", "at"}]
+    result = models.JSONField(default=dict, blank=True)  # draft, removed, match_score, findings
+    result_resume = models.ForeignKey(
+        "resumes.Resume", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "created_at"])]
+
+    def __str__(self):
+        return f"{self.job_title} ({self.status})"

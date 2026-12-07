@@ -119,6 +119,34 @@ imported résumé) through the production code and grades them deterministically
 injection. Latest result: 24 of 24 runs passed; before the input hardening, the cover-letter injection succeeded in
 both of its runs. See [`docs/evals/`](docs/evals/).
 
+**Tailoring workflow eval.** The experience-bank tailoring workflow is a LangGraph graph: it selects entries, asks
+about gaps, writes a draft where every claim cites its source, fact-checks the draft, and scores it. Its UI ships in
+a later release. Before any UI was built, the workflow had to pass a gate: beat today's single tailoring call on
+invented claims, within the $10 monthly budget. `run_ai_evals --live --feature tailor-run` runs 8 cases (a clean
+match, gaps, a vague number, an answered question, two entries that disagree, and three prompt injections) 3 times
+each through both. An LLM judge grades every claim against the experience bank that side actually had. The judge is
+a different model from the workflow's fact-check, uses its own rubric, and sees each claim's place on the résumé but
+never its citation.
+
+| | Workflow | Single call |
+|---|---|---|
+| Unsupported claims, all | 0 of 268 (0%) | 33 of 84 (39%) |
+| Unsupported claims, bullets only | 0 of 108 (0%) | 33 of 84 (39%) |
+| Most in one run | 0 | 3 |
+| Cost per run, actual | $0.020 typical, $0.043 max | $0.009 |
+
+What the numbers don't say:
+
+- **How it tailors.** The workflow rewords few bullets (13 of 108). It tailors mainly through which entries it picks,
+  their order, a new summary and skills list, and the questions it asks. The single call rewrites every suggestion.
+- **The judge is a model too.** Some of the single call's flags are borderline (a database named where the bank
+  names none), and it passed some claims a person would flag.
+- **It caught a bug.** Declining a "what's the number?" question stripped figures the bank already stated. After
+  the fix, the figure stayed in 9 of 9 runs, up from 4 of 9.
+
+The full results, with every judged claim listed for hand-checking, are in
+[`docs/evals/tailoring-scorecard.md`](docs/evals/tailoring-scorecard.md).
+
 ## Repository layout
 
 ```

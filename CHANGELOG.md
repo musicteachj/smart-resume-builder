@@ -14,6 +14,15 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 - The experience bank API (`apps.bank`): a per-user store of roles, projects, education, skills, and facts at
   `/api/bank/entries` (list, create, patch, delete; 200-entry cap), with `fill-from-resume` and `replace-from-resume`
   to copy a resume in without AI. Entries record where they came from, and facts attach to a parent entry.
+  Bank entries count toward a demo guest's storage cap, and deleting one is never blocked by it.
+- The tailoring engine (`apps/ai/tailor/`, no UI yet): a LangGraph workflow that selects bank entries, asks about gaps
+  and missing figures, writes a draft where every bullet and skill cites its entry, fact-checks it, and scores it. A
+  claim no entry supports is removed, never shipped. Runs pause for the person's answers in Postgres checkpoints.
+  `stretch.py` prices each stretch (one pause to the next) at its worst case, so the budget can be checked before
+  it starts.
+- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
+  call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
+  268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).
 
 ## [1.1.0] - 2026-12-05
 

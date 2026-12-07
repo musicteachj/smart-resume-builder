@@ -437,6 +437,9 @@ LOGGING = {
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 AI_MODEL_SIMPLE = os.environ.get("AI_MODEL_SIMPLE", "claude-haiku-5-5")
 AI_MODEL_TAILOR = os.environ.get("AI_MODEL_TAILOR", "claude-sonnet-5-5")
+# The eval judge (`manage.py run_ai_evals`, apps/ai/evals/judge.py) only. Defaults to the tailoring model, which is
+# also the workflow's fact-check model; set another priced model for a judge independent of that check.
+AI_MODEL_EVAL_JUDGE = os.environ.get("AI_MODEL_EVAL_JUDGE", AI_MODEL_TAILOR)
 # Timeout chain: Anthropic (100s, no retry) < ALB idle (120s) < client axios (125s).
 AI_TIMEOUT_SECONDS = 100
 AI_SIMPLE_TIMEOUT_SECONDS = 30  # Haiku, one attempt (no retries)
@@ -466,6 +469,46 @@ def _env_int(name: str, default: str, *, minimum: int) -> int:
         raise ImproperlyConfigured(f"{name} must be at least {minimum}, got {raw!r}")
     return value
 
+
+_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _env_effort(name: str, default: str) -> str:
+    raw = (os.environ.get(name) or default).strip().lower()
+    if raw not in _EFFORT_LEVELS:
+        raise ImproperlyConfigured(f"{name} must be one of {', '.join(_EFFORT_LEVELS)}, got {raw!r}")
+    return raw
+
+
+# The tailoring workflow's model calls (apps/ai/tailor/calls.py): Haiku selects, finds gaps, and scores; Sonnet
+# rewrites and fact-checks. Each step's reply cap (thinking counts toward it) and effort, overridable per step, for
+# example TAILOR_MAX_TOKENS_REWRITE or TAILOR_EFFORT_FACT_CHECK. A tight cap keeps each step's reservation small.
+# The caps come from the approved live eval run of 2026-12-06 (docs/evals/tailoring-scorecard.md; output tokens from
+# the reservation telemetry), whose largest replies, thinking included, were: select 200, gaps 521, rewrite 655,
+# fact_check 225, score 648. Each cap leaves headroom over that. Rewrite gets the most (3000): a bigger bank than the
+# eval banks writes more roles and bullets, and every bullet and skill cites entry UUIDs (about 20 to 25 tokens each).
+# Fact_check stays at 2500 because it returns every finding (up to a safety cap of 50), so its reply can be far
+# longer than the measured 225.
+_TAILOR_STEPS = {
+    "select": (800, "low"),
+    "gaps": (1200, "low"),
+    "rewrite": (3000, "medium"),
+    "fact_check": (2500, "low"),
+    "score": (1000, "low"),
+}
+TAILOR_MAX_TOKENS = {
+    step: _env_int(f"TAILOR_MAX_TOKENS_{step.upper()}", str(tokens), minimum=256)
+    for step, (tokens, _effort) in _TAILOR_STEPS.items()
+}
+TAILOR_EFFORT = {
+    step: _env_effort(f"TAILOR_EFFORT_{step.upper()}", effort) for step, (_tokens, effort) in _TAILOR_STEPS.items()
+}
+# The most bank text sent in one call, in characters: whole entries are dropped past it (`tailor.calls._bounded`).
+# 12000 (James, 2026-12-07) keeps the whole-run worst-case reservation for a bank at the cap near $0.45
+# (`tailor.stretch`, priced from the start of a run: about $0.46 with a 2,000-character posting, $0.52 with the
+# longest; a bank well past the cap prices about $0.03 more, $0.49 to $0.55, because the preflight then counts the
+# cap's most expensive characters); 24000 put it near $0.75.
+TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
 
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.
