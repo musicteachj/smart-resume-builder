@@ -1,5 +1,56 @@
 """The run layer between the tailoring endpoints and the graph: an exclusive lease, answers into the bank, and
-the saved result. Nothing here calls the graph or a model."""
+the saved result. Nothing here calls the graph or a model.
+
+The contract for the streaming views (start a run, stream its steps, pause on questions, accept answers, resume,
+continue after a dropped connection). Every request that drives a run follows it:
+
+1. Claim first. `token = claim(run)`; None means another request drives the run: answer 409 and stop. Everything
+   below happens while holding the lease, and every exit after this point calls `release(run, token, status)` (in a
+   `finally`), with the status the run is left in.
+2. Read the graph while holding the lease. Open the run's saver (`checkpoints.open_saver()`), build the graph, and
+   `snap = app.get_state({"configurable": {"thread_id": str(run.id)}})`. Every decision below uses this snapshot:
+   never one read before the claim (another request may have moved the run since), and never
+   `run.pending_questions` (a display copy).
+3. Decide "done" from the run, never from `snap.next == ()` alone: a run is done when `run.status` is done and
+   `run.result_resume_id` is set (`save_result` ran after the `finish` step). An empty `next` is also what a thread
+   that never started looks like (no checkpoint at all: `snap.created_at` is None), and what a thread looks like
+   when a worker died after a node's writes were saved but before the checkpoint after it (`next` is empty while
+   `snap.tasks` lists that finished node). `stretch.stretch_from(snap)` tells these apart.
+4. Answers. `questions = paused_questions(run, snap)`: RunNotPaused (the graph is not waiting at `ask`, or the
+   snapshot is not this run's thread) means release and 409. The request names the questions it answers (one answer
+   per question shown, a declined one included); if those ids are not exactly the ids in `questions`, the person
+   answered a pause the run has left: release and 409. Then `payload = apply_answers(run, snap, answers)`: a
+   ValidationError means release and 400. A LangGraph `Command(resume=...)` does not check that a payload fits the
+   pause it resumes, so this id check is the only guard against resuming one pause with another's answers.
+5. Preflight once per request, from the same snapshot, before any graph call: `ledger.preflight(amount_micros=
+   stretch.cost_of(stretch.stretch_from(snap), stretch.input_bound(<the current bank's entry_dicts>,
+   run.job_description)), visitor_id=...)`. `stretch_from` prices every case: a new run (no checkpoint yet:
+   `snap.created_at` is None, or no `checkpoint_id` in `snap.config`) from `select`, a pause or a normal checkpoint
+   from `snap.next`, and the died-after-writes window from the node after the finished task. A refusal means
+   release (the run keeps its status) and the friendly 429; for an answer request the answers are already saved, so
+   "today's budget is used up, your answers are saved" is true. Both limits apply: the visitor cap
+   (`AI_VISITOR_BUDGET_USD`, spent plus the stretch must fit) and the day's room: when the month's budget is mostly
+   spent, the day's allowance can drop to `AI_DAILY_FLOOR_USD` ($0.50), or below it when less than that is left.
+   The worst case from the start is about $0.38 to $0.44 for a 22-entry bank and $0.46 to $0.52 for a bank at
+   `TAILOR_BANK_MAX_CHARS` (2,000- to 8,000-character posting), so on such a day a bank at the cap with the longest
+   posting can't pass; the budget settings must be chosen with both limits in mind.
+6. Stream without splitting: `app.stream(<the initial state for a new run, Command(resume=payload) at a pause, or
+   None to continue from the last checkpoint>, config, stream_mode="updates")` runs until the next interrupt or the
+   end. Never stop at `find_gaps` or `fact_check` (no `interrupt_after`, no
+   early break), so a budget refusal can only come before a stretch, never after the visitor answered.
+7. Retry or continue while paused: when `snap.next == ("ask",)` and every question in `paused_questions(run, snap)`
+   has a recorded answer, resume with `resume_payload(run, snap)` (after step 5); do not ask for the answers again.
+   When some have none, the run is waiting for the person: return the questions, run nothing.
+8. Renew after every streamed step: `renew(run, token)`; False means another worker claimed the run after the lease
+   expired: stop at once, save nothing, and do not release (the lease is not yours). `LEASE_SECONDS` covers one step.
+9. `mark_resumed(run)` only after re-reading `app.get_state(config)` and seeing `next` is no longer `("ask",)` (for
+   example between steps after a re-read, or at the end of the stream), never on the first streamed update.
+10. At a new pause: `run.pending_questions = paused_questions(run, <a fresh snapshot>)` (the display copy), then
+    release with status paused. At the end: `save_result(run, <final values>)`, then release with status done. On an
+    error: release with status failed.
+11. The preflight only reads (no reservation is held across a stretch or a pause); each call's own reservation in
+    `service._call` is the real guard on the dollar caps, so the no-strand promise is best effort.
+"""
 
 import logging
 import uuid
@@ -21,7 +72,10 @@ from . import calls, checkpoints
 
 logger = logging.getLogger(__name__)
 
-LEASE_SECONDS = 150
+# A step is one model call, at most AI_TIMEOUT_SECONDS (100 s, no retries). The streaming layer renews the lease
+# between steps, so the lease only has to outlast the longest single step: 240 s is that twice over plus margin, and a
+# dead worker's run is free to pick up again within four minutes.
+LEASE_SECONDS = 240
 ANSWER_MAX = 500
 JOB_TITLE_MAX = 150
 FALLBACK_JOB_TITLE = "Job posting"
@@ -54,22 +108,50 @@ def job_title_from(posting: str) -> str:
 
 # --- the lease -----------------------------------------------------------------------------------------
 
-def claim(run: TailorRun) -> bool:
-    """Take the run's lease if nobody holds it (or it has expired): one atomic conditional UPDATE."""
+def claim(run: TailorRun) -> str | None:
+    """Take the run's lease if nobody holds it (or it has expired), in one atomic conditional UPDATE that sets a fresh
+    owner token. Returns the token, or None when another worker holds the lease. Only the token's holder can `renew`
+    or `release` the lease; once it expires, another `claim` takes it and the old token stops working."""
     now = timezone.now()
+    token = uuid.uuid4()
+    until = now + timedelta(seconds=LEASE_SECONDS)
     taken = TailorRun.objects.filter(pk=run.pk).filter(Q(lease_until__isnull=True) | Q(lease_until__lt=now)).update(
-        lease_until=now + timedelta(seconds=LEASE_SECONDS)
+        lease_until=until, lease_token=token
     )
-    if taken:
-        run.refresh_from_db(fields=["lease_until"])
-    return bool(taken)
+    if not taken:
+        return None
+    run.lease_until, run.lease_token = until, token
+    return str(token)
 
 
-def release(run: TailorRun, status: str) -> None:
-    """Give the lease back and set the status in one UPDATE."""
-    TailorRun.objects.filter(pk=run.pk).update(lease_until=None, status=status, updated_at=timezone.now())
-    run.lease_until = None
-    run.status = status
+def _held(run: TailorRun, token: str | None):
+    """The run's row, if `token` is still its lease token. An expired lease nobody has claimed since is still the
+    holder's (no one else can be driving the run); a `claim` after expiry sets a new token, which ends it. Each caller
+    is one UPDATE, so a renew and a claim racing on an expired lease are serialized by the row lock: one wins."""
+    token_id = _as_uuid(token)
+    if token_id is None:
+        return TailorRun.objects.none()
+    return TailorRun.objects.filter(pk=run.pk, lease_token=token_id)
+
+
+def renew(run: TailorRun, token: str | None) -> bool:
+    """Extend the lease to LEASE_SECONDS from now, only while `token` still holds it. The streaming layer calls this
+    between steps; False means another worker claimed the run after the lease expired: stop driving it."""
+    until = timezone.now() + timedelta(seconds=LEASE_SECONDS)
+    renewed = bool(_held(run, token).update(lease_until=until))
+    if renewed:
+        run.lease_until = until
+    return renewed
+
+
+def release(run: TailorRun, token: str | None, status: str) -> bool:
+    """Give the lease back and set the status in one UPDATE, only while `token` still holds it. False (and nothing
+    changed) for a stale token: another worker owns the run now, and its status is that worker's to set."""
+    released = bool(_held(run, token).update(lease_until=None, lease_token=None, status=status,
+                                             updated_at=timezone.now()))
+    if released:
+        run.lease_until, run.lease_token, run.status = None, None, status
+    return released
 
 
 def delete_checkpoint_thread(sender, instance, **kwargs) -> None:
@@ -90,49 +172,101 @@ def _bank_dicts(user) -> list[dict]:
     return calls.entry_dicts(entries)
 
 
-def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
-    """Turn the person's answers into bank facts and the graph's resume payload.
+class RunNotPaused(Exception):
+    """The run's graph is not waiting at `ask`, so there is nothing to answer or resume with. Not a validation error
+    (the answers may be fine): the run moved on, finished, or never paused. The views answer 409 Conflict."""
 
-    Every pending question gets an outcome: an answer for an unknown question is a 400, a question with no answer
-    counts as declined. The payload is `{"entries", "declined_topics", "declined_ids"}`: only a declined gap question's
-    topic is a declined topic (no experience); `declined_ids` names every declined question, so the graph can note a
-    declined number (no figure) or conflict (the bank stands) without treating it as "never claim it".
 
-    Each answer becomes a fact holding the person's words (`detail`) under a short label (`_answer_title`), and its
-    `source_note` keeps the date, the job, and the question asked. All checks run before anything is saved, and the
-    new facts are saved in one transaction. The bank may pass `BANK_MAX_ENTRIES` here on purpose: refusing would
-    strand a visitor mid-run."""
-    pending = {q["id"]: q for q in run.pending_questions or []}
-    by_question: dict[str, Answer] = {}
-    for answer in answers:
-        qid = str(answer.get("question_id", ""))
-        if qid not in pending:
-            raise serializers.ValidationError({"answers": f"Unknown question: {qid}."})
-        by_question[qid] = answer
-
-    accepted: list[tuple[dict, str]] = []
-    declined: list[str] = []  # gap topics only: "no experience, never claim it"
-    declined_ids: list[str] = []  # every declined question; the graph notes a number or conflict one by its kind
-    for qid, question in pending.items():
-        answer = by_question.get(qid)
-        if answer is None or not answer.get("has_experience"):
-            declined_ids.append(qid)
-            if question.get("kind") == "gap":
-                declined.append(question["topic"])
+def paused_questions(run: TailorRun, snapshot) -> list[dict]:
+    """The questions `run`'s graph is waiting on: the value of the pending `ask` interrupt in `snapshot`
+    (`app.get_state(config)` from the run's saver, read while holding the lease). This is the graph's own record,
+    saved with the checkpoint that paused it, so it never depends on when `pending_questions` (a display copy for the
+    views) was written or cleared. RunNotPaused unless the snapshot is of this run's thread
+    (`config["configurable"]["thread_id"] == str(run.id)`), its next node is `ask`, and that task holds its
+    interrupt."""
+    configurable = ((getattr(snapshot, "config", None) or {}).get("configurable") or {})
+    if str(configurable.get("thread_id") or "") != str(run.id):
+        raise RunNotPaused("The graph state read is not this run's.")
+    if tuple(getattr(snapshot, "next", ()) or ()) != ("ask",):
+        raise RunNotPaused("The run is not waiting for answers.")
+    for task in getattr(snapshot, "tasks", ()) or ():
+        if task.name != "ask":
             continue
-        text = (answer.get("text") or "").strip()
-        if not 1 <= len(text) <= ANSWER_MAX:
-            raise serializers.ValidationError(
-                {"answers": f"An answer must be 1 to {ANSWER_MAX} characters (question {qid})."}
-            )
-        accepted.append((question, text))
+        for pending in task.interrupts or ():
+            value = pending.value
+            if isinstance(value, dict) and isinstance(value.get("questions"), list):
+                return [q for q in value["questions"] if isinstance(q, dict) and isinstance(q.get("id"), str)]
+    raise RunNotPaused("The run is at its questions step, but the graph holds no questions.")
 
-    note = f'Answered {timezone.localdate().isoformat()} for "{run.job_title}"'
+
+def apply_answers(run: TailorRun, snapshot, answers: list[Answer]) -> dict:
+    """Turn the person's answers to the questions the graph is waiting on into bank facts, record them on the run,
+    and return the graph's resume payload (`resume_payload`).
+
+    `snapshot` is the graph's current state (`app.get_state(config)`): the questions come from its pending `ask`
+    interrupt (`paused_questions`), and a run that is not paused at `ask` raises RunNotPaused (409) before anything is
+    read or saved. Every question gets an outcome: an answer for an unknown question is a 400, a question with no
+    answer counts as declined. Each answer becomes a fact holding the person's words (`detail`) under a short label
+    (`_answer_title`), and its `source_note` keeps the date, the job, and the question asked. Each outcome is recorded
+    in `run.answers` by question id (`{"kind", "topic", "has_experience", "text", "entry_id_saved"}`), with the
+    declined ones, so the payload can always be rebuilt.
+
+    Idempotent, and safe to retry: the run row is locked (`select_for_update`) while answers are checked and saved, so
+    two requests answering at once save one set. A question already recorded is not saved again: the same outcome is
+    accepted (a retry gets the same payload), a different one is a 400 (its first answer is already in the bank).
+    `pending_questions` is not touched (`mark_resumed` clears it). So a request that fails after this (a budget
+    refusal, a lost lease, a dead process) never strands the run: while the graph is still at `ask`, the retry
+    resumes with `resume_payload`.
+
+    All checks run before anything is saved, and the new facts are saved in the same transaction. The bank may pass
+    `BANK_MAX_ENTRIES` here on purpose: refusing would strand a visitor mid-run."""
+    questions = paused_questions(run, snapshot)
     with transaction.atomic():
-        existing = BankEntry.objects.filter(user=run.user)
-        last = existing.order_by("-position").values_list("position", flat=True).first()
-        position = (last + 1) if last is not None else 0
-        for question, text in accepted:
+        locked = TailorRun.objects.select_for_update().get(pk=run.pk)
+        pending = {q["id"]: q for q in questions}
+        recorded = dict(locked.answers or {})
+        by_question: dict[str, Answer] = {}
+        for answer in answers:
+            qid = str(answer.get("question_id", ""))
+            if qid not in pending:
+                raise serializers.ValidationError({"answers": f"Unknown question: {qid}."})
+            by_question[qid] = answer
+
+        new: list[tuple[str, dict, bool, str]] = []  # (question id, question, has experience, text)
+        for qid, question in pending.items():
+            answer = by_question.get(qid)
+            has_experience = bool(answer and answer.get("has_experience"))
+            text = (answer.get("text") or "").strip() if has_experience else ""
+            if has_experience and not 1 <= len(text) <= ANSWER_MAX:
+                raise serializers.ValidationError(
+                    {"answers": f"An answer must be 1 to {ANSWER_MAX} characters (question {qid})."}
+                )
+            before = recorded.get(qid)
+            if before is not None:
+                if (bool(before.get("has_experience")), before.get("text") or "") != (has_experience, text):
+                    raise serializers.ValidationError(
+                        {"answers": f"Question {qid} was already answered, and its answer is in the bank."}
+                    )
+                continue
+            new.append((qid, question, has_experience, text))
+
+        if new:
+            _save_answers(locked, new, recorded)
+            locked.answers = recorded
+            locked.save(update_fields=["answers", "updated_at"])
+        run.answers = locked.answers
+        return _payload(locked, questions)
+
+
+def _save_answers(run: TailorRun, new: list[tuple[str, dict, bool, str]], recorded: dict) -> None:
+    """Save each new answer as a fact and record every new outcome in `recorded` (the caller holds the row lock)."""
+    note = f'Answered {timezone.localdate().isoformat()} for "{run.job_title}"'
+    existing = BankEntry.objects.filter(user=run.user)
+    last = existing.order_by("-position").values_list("position", flat=True).first()
+    position = (last + 1) if last is not None else 0
+    for qid, question, has_experience, text in new:
+        saved = None
+        if has_experience:
             parent = None
             parent_id = _as_uuid(question.get("entry_id")) if question.get("kind") in ("number", "conflict") else None
             if parent_id:
@@ -140,7 +274,7 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
                 if parent is not None and parent.kind == BankEntry.Kind.FACT:
                     parent = parent.parent  # an answer about a fact belongs to that fact's own entry (or to none)
             asked = " ".join(str(question.get("text") or "").split())
-            BankEntry.objects.create(
+            saved = BankEntry.objects.create(
                 user=run.user,
                 kind=BankEntry.Kind.FACT,
                 title=_answer_title(question, parent),
@@ -151,10 +285,52 @@ def apply_answers(run: TailorRun, answers: list[Answer]) -> dict:
                 position=position,
             )
             position += 1
-        run.pending_questions = []
-        run.save(update_fields=["pending_questions", "updated_at"])
+        recorded[qid] = {
+            "kind": question.get("kind"),
+            "topic": question.get("topic") or "",
+            "has_experience": has_experience,
+            "text": text,
+            "entry_id_saved": str(saved.id) if saved else None,
+        }
 
-    return {"entries": _bank_dicts(run.user), "declined_topics": declined, "declined_ids": declined_ids}
+
+def resume_payload(run: TailorRun, snapshot) -> dict:
+    """The graph's resume payload, rebuilt from the questions in its pending `ask` interrupt (`paused_questions`, so
+    RunNotPaused unless the graph waits at `ask`) and the answers recorded on the run: `{"entries", "declined_topics",
+    "declined_ids"}`, the current bank (in `entry_dicts` shape), the topic of every declined gap question (no
+    experience), and the id of every declined question (the graph notes a declined number or conflict question by its
+    kind, without treating it as "never claim it"). It never reads `pending_questions`, so a `mark_resumed` that ran
+    before the graph's checkpoint past `ask` was saved loses nothing. The same answers give the same payload while the
+    bank is unchanged. ValueError when a question has no recorded answer (`apply_answers` comes first)."""
+    questions = paused_questions(run, snapshot)
+    run.refresh_from_db(fields=["answers"])
+    return _payload(run, questions)
+
+
+def _payload(run: TailorRun, questions: list[dict]) -> dict:
+    recorded = run.answers or {}
+    missing = [q["id"] for q in questions if q["id"] not in recorded]
+    if missing:
+        raise ValueError(f"No answers recorded for {', '.join(missing)}: call apply_answers first")
+    declined = [recorded[q["id"]] | {"id": q["id"]} for q in questions if not recorded[q["id"]].get("has_experience")]
+    return {
+        "entries": _bank_dicts(run.user),
+        "declined_topics": [d["topic"] for d in declined if d.get("kind") == "gap"],
+        "declined_ids": [d["id"] for d in declined],
+    }
+
+
+def mark_resumed(run: TailorRun) -> None:
+    """Clear `pending_questions` (the views' display copy); the answers stay on the run for the record.
+
+    The safe trigger: only once the graph has really passed `ask`, that is when `app.get_state(config).next` read
+    back from the run's saver is no longer `("ask",)`. Not on the first streamed update after the resume: LangGraph
+    1.2.25 yields an update before its checkpoint is saved (writes go to a background executor, durability "async"),
+    so a hard kill right after could leave the graph at `ask`. Even then nothing is lost, since `resume_payload` and
+    `apply_answers` read the questions from the graph's interrupt, not from `pending_questions`; an early call only
+    hides the questions from the views until the graph pauses again."""
+    TailorRun.objects.filter(pk=run.pk).update(pending_questions=[], updated_at=timezone.now())
+    run.pending_questions = []
 
 
 def _title_case(text: str) -> str:

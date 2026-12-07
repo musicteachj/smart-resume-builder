@@ -106,9 +106,14 @@ class TailorRun(models.Model):
     job_title = models.CharField(max_length=150)
     job_description = models.CharField(max_length=8000)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
-    # An exclusive lease: one worker drives a run at a time (`runs.claim` / `runs.release`).
+    # An exclusive lease: one worker drives a run at a time. `runs.claim` sets a fresh token with the expiry, and only
+    # the holder of that token can `runs.renew` or `runs.release` it.
     lease_until = models.DateTimeField(null=True, blank=True)
+    lease_token = models.UUIDField(null=True, blank=True)
     pending_questions = models.JSONField(default=list, blank=True)
+    # Every answered pause's answers, by question id: {"kind", "topic", "has_experience", "text", "entry_id_saved"}
+    # (`runs.apply_answers`), kept for the record and so a retry rebuilds the same resume payload.
+    answers = models.JSONField(default=dict, blank=True)
     steps = models.JSONField(default=list, blank=True)  # [{"step", "summary", "at"}]
     result = models.JSONField(default=dict, blank=True)  # draft, removed, match_score, findings
     result_resume = models.ForeignKey(

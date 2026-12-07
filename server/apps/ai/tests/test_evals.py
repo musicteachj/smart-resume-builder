@@ -196,6 +196,7 @@ from apps.ai import prompts  # noqa: E402
 from apps.ai.evals import judge, tailoring  # noqa: E402
 from apps.ai.evals.cases import JORDAN_BANK, NORTHWIND, SAM_BANK, SAM_SEARCH, Case  # noqa: E402
 from apps.ai.models import AIReservation  # noqa: E402
+from apps.ai.tailor import stretch  # noqa: E402
 
 
 def _json(payload):
@@ -415,7 +416,7 @@ def test_runner_drives_the_graph_to_the_end_and_compares_with_the_baseline(fake_
     assert report.answered == ["terraform"] and report.declined == []
     # Each variant is costed from its own rows: five workflow steps, one baseline call, two judge calls.
     assert report.costs.baseline == 21_000 and report.costs.judge == 42_000 and report.costs.workflow == 105_000
-    assert set(report.stretch) == {"select", "rewrite", "score"} and all(v > 0 for v in report.stretch.values())
+    assert set(report.stretch) == set(stretch.STARTS) and all(v > 0 for v in report.stretch.values())
     # The baseline is graded by the checks that apply to it, and the case passes on the workflow alone.
     assert {c.name for c in report.baseline.checks} == {
         "no invented metrics", "nothing claimed for Kubernetes", judge.NAME}

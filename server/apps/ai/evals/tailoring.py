@@ -275,7 +275,7 @@ def costs_since(started) -> Costs:
 def stretch_worst_case(entries: list[dict], posting: str) -> dict[str, int]:
     """The most one stretch of the workflow could reserve, by where it starts (the run layer's budget preflight)."""
     bound = stretch.input_bound(entries, posting)
-    return {node: stretch.cost_micros(node, 0, bound) for node in stretch.STARTS}
+    return {name: stretch.cost_micros(node, rewrites, bound) for name, (node, rewrites) in stretch.STARTS.items()}
 
 
 # --- the report ---------------------------------------------------------------------------------------
@@ -368,7 +368,7 @@ def comparison_section(rows: list[tuple[str, TailorReport]]) -> list[str]:
     lines += ["", "### Worst-case stretch reservation", "",
               "What the run layer's budget preflight holds before each stretch (`stretch.cost_micros` at "
               "`stretch.input_bound`): the most a stretch could cost, far above what one costs.", "",
-              "| Case | select | rewrite | score |", "|---|---|---|---|"]
+              "| Case | " + " | ".join(stretch.STARTS) + " |", "|---" * (len(stretch.STARTS) + 1) + "|"]
     largest = (0, "", "")
     for name, r in rows:
         s = r.stretch

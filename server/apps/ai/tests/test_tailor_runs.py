@@ -1,17 +1,21 @@
 """The run layer: lease, answers into the bank, the saved result, and checkpoint cleanup. No model is called."""
 
+import threading
 import uuid
 from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.utils import timezone
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, Interrupt, PregelTask, StateSnapshot
 from rest_framework.exceptions import ValidationError
 from typing_extensions import TypedDict
 
 from apps.ai.models import TailorRun
-from apps.ai.tailor import checkpoints, runs
+from apps.ai.tailor import calls, checkpoints, graph, runs
 from apps.bank.models import BankEntry
 from apps.resumes.models import Resume
 
@@ -54,20 +58,34 @@ def _ans(id=QID, yes=True, text="Used it daily."):
     return {"question_id": id, "has_experience": yes, "text": text}
 
 
+def _snap(run, *, questions=None, at=("ask",), thread_id=None):
+    """A graph snapshot for `run`'s thread, paused at `ask` with these questions in its interrupt (by default the ones
+    the run was created with), shaped as `app.get_state(config)` returns it."""
+    questions = list(run.pending_questions if questions is None else questions)
+    interrupt = Interrupt(value={"questions": questions}, id="i-1")
+    tasks = (PregelTask("t-1", "ask", ("__pregel_pull", "ask"), interrupts=(interrupt,)),) if at == ("ask",) else ()
+    thread_id = str(run.id) if thread_id is None else thread_id
+    config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": "", "checkpoint_id": "c-1"}}
+    return StateSnapshot(values={}, next=at, config=config, metadata=None, created_at=None, parent_config=None,
+                         tasks=tasks, interrupts=tuple(i for t in tasks for i in t.interrupts))
+
+
 # --- answers --------------------------------------------------------------------------------------------
 
 def test_declined_answer_saves_no_claim(user):
     run = _run(user, questions=[_q()])
-    payload = runs.apply_answers(run, [_ans(yes=False, text="ignored")])
+    payload = runs.apply_answers(run, _snap(run), [_ans(yes=False, text="ignored")])
     assert payload == {"entries": [], "declined_topics": ["Terraform"], "declined_ids": [QID]}
     assert not BankEntry.objects.filter(user=user).exists()
     run.refresh_from_db()
-    assert run.pending_questions == []
+    assert run.pending_questions == [_q()]  # cleared by `mark_resumed`, once the graph has passed `ask`
+    assert run.answers == {QID: {"kind": "gap", "topic": "Terraform", "has_experience": False, "text": "",
+                                 "entry_id_saved": None}}
 
 
 def test_answer_saves_entry_with_provenance(user, role):
     run = _run(user, questions=[_q()])
-    payload = runs.apply_answers(run, [_ans(text="  Used it daily.  ")])
+    payload = runs.apply_answers(run, _snap(run), [_ans(text="  Used it daily.  ")])
     entry = BankEntry.objects.get(user=user, kind="fact")
     assert (entry.title, entry.detail, entry.parent_id, entry.source) == ("Terraform", "Used it daily.", None, "answer")
     assert entry.source_note == f'Answered {timezone.localdate().isoformat()} for "Platform Engineer": Do you have it?'
@@ -80,7 +98,7 @@ def test_number_question_attaches_to_existing_entry_only(user, role):
     questions = [_q("a", "number", "Team size", str(role.id)), _q("b", "conflict", "Gone", str(uuid.uuid4())),
                  _q("c", "gap", "Kafka", str(role.id))]
     run = _run(user, questions=questions)
-    runs.apply_answers(run, [_ans("a", text="8"), _ans("b", text="x"), _ans("c", text="y")])
+    runs.apply_answers(run, _snap(run), [_ans("a", text="8"), _ans("b", text="x"), _ans("c", text="y")])
     parents = {e.title: e.parent_id for e in BankEntry.objects.filter(kind="fact")}
     assert parents == {"Figure for Backend Engineer": role.id, "Correction": None, "Kafka": None}
 
@@ -88,18 +106,18 @@ def test_number_question_attaches_to_existing_entry_only(user, role):
 def test_unknown_question_id_is_400(user):
     run = _run(user, questions=[_q()])
     with pytest.raises(ValidationError):
-        runs.apply_answers(run, [_ans("nope")])
+        runs.apply_answers(run, _snap(run), [_ans("nope")])
     assert not BankEntry.objects.exists()
 
 
 def test_unanswered_question_is_declined_and_empty_text_is_400(user):
     run = _run(user, questions=[_q("a", topic="A"), _q("b", topic="B")])
     with pytest.raises(ValidationError):
-        runs.apply_answers(run, [_ans("a", text="ok"), _ans("b", text="   ")])
+        runs.apply_answers(run, _snap(run), [_ans("a", text="ok"), _ans("b", text="   ")])
     assert not BankEntry.objects.exists()  # validated before saving anything
     with pytest.raises(ValidationError):
-        runs.apply_answers(run, [_ans("a", text="x" * 501)])
-    payload = runs.apply_answers(run, [_ans("a", text="ok")])
+        runs.apply_answers(run, _snap(run), [_ans("a", text="x" * 501)])
+    payload = runs.apply_answers(run, _snap(run), [_ans("a", text="ok")])
     assert payload["declined_topics"] == ["B"]
     assert BankEntry.objects.filter(kind="fact").count() == 1
 
@@ -107,24 +125,86 @@ def test_unanswered_question_is_declined_and_empty_text_is_400(user):
 def test_answers_may_pass_the_bank_cap(user, settings):
     settings.BANK_MAX_ENTRIES = 0
     run = _run(user, questions=[_q()])
-    runs.apply_answers(run, [_ans()])
+    runs.apply_answers(run, _snap(run), [_ans()])
     assert BankEntry.objects.filter(user=user).count() == 1
 
 
 # --- lease ----------------------------------------------------------------------------------------------
 
+def _expire(run):
+    TailorRun.objects.filter(pk=run.pk).update(lease_until=timezone.now() - timedelta(seconds=1))
+
+
 def test_claim_is_exclusive_until_lease_expires(user):
     run = _run(user)
     other = TailorRun.objects.get(pk=run.pk)
-    assert runs.claim(run) is True
+    token = runs.claim(run)
+    assert isinstance(token, str) and uuid.UUID(token)
     assert run.lease_until > timezone.now() + timedelta(seconds=runs.LEASE_SECONDS - 5)
-    assert runs.claim(other) is False
-    TailorRun.objects.filter(pk=run.pk).update(lease_until=timezone.now() - timedelta(seconds=1))
-    assert runs.claim(other) is True
-    runs.release(other, "paused")
+    assert str(TailorRun.objects.get(pk=run.pk).lease_token) == token
+    assert runs.claim(other) is None
+    _expire(run)
+    second = runs.claim(other)
+    assert second and second != token
+    assert runs.release(other, second, "paused") is True
     run.refresh_from_db()
-    assert (run.lease_until, run.status) == (None, "paused")
-    assert runs.claim(run) is True
+    assert (run.lease_until, run.lease_token, run.status) == (None, None, "paused")
+    assert runs.claim(run)
+
+
+def test_lease_outlasts_the_longest_single_step(settings):
+    # One step is one model call: at most AI_TIMEOUT_SECONDS with no retries. The lease must outlast it with margin,
+    # since the streaming layer renews only between steps.
+    assert runs.LEASE_SECONDS == 240
+    assert runs.LEASE_SECONDS >= 2 * settings.AI_TIMEOUT_SECONDS
+
+
+def test_renew_extends_only_the_holders_lease(user):
+    run = _run(user)
+    token = runs.claim(run)
+    TailorRun.objects.filter(pk=run.pk).update(lease_until=timezone.now() + timedelta(seconds=10))
+    assert runs.renew(run, str(uuid.uuid4())) is False
+    assert TailorRun.objects.get(pk=run.pk).lease_until < timezone.now() + timedelta(seconds=11)
+    assert runs.renew(run, token) is True
+    held = TailorRun.objects.get(pk=run.pk).lease_until
+    assert held > timezone.now() + timedelta(seconds=runs.LEASE_SECONDS - 5)
+    assert run.lease_until == held
+
+
+def test_release_with_a_stale_token_does_nothing(user):
+    run = _run(user)
+    token = runs.claim(run)
+    assert runs.release(run, str(uuid.uuid4()), "failed") is False
+    assert runs.release(run, None, "failed") is False
+    fresh = TailorRun.objects.get(pk=run.pk)
+    assert (str(fresh.lease_token), fresh.status) == (token, "running") and fresh.lease_until is not None
+
+
+def test_an_expired_lease_nobody_reclaimed_is_still_the_holders(user):
+    run = _run(user)
+    token = runs.claim(run)
+    _expire(run)
+    assert runs.renew(run, token) is True
+    _expire(run)
+    assert runs.release(run, token, "paused") is True
+    assert TailorRun.objects.get(pk=run.pk).status == "paused"
+
+
+def test_an_expired_lease_can_be_reclaimed_and_the_old_token_is_dead(user):
+    run = _run(user)
+    first = runs.claim(run)
+    _expire(run)
+    other = TailorRun.objects.get(pk=run.pk)
+    second = runs.claim(other)
+    assert second and second != first
+    # The first worker wakes up late: it can neither renew nor release the new holder's lease.
+    assert runs.renew(run, first) is False
+    assert runs.release(run, first, "failed") is False
+    fresh = TailorRun.objects.get(pk=run.pk)
+    assert (str(fresh.lease_token), fresh.status) == (second, "running")
+    assert fresh.lease_until > timezone.now()
+    assert runs.release(other, second, "done") is True
+    assert TailorRun.objects.get(pk=run.pk).status == "done"
 
 
 # --- result ---------------------------------------------------------------------------------------------
@@ -242,7 +322,7 @@ def test_only_a_declined_gap_question_becomes_a_declined_topic(user, role):
     questions = [_q("g", "gap", "kubernetes"), _q("n", "number", "search speed", str(role.id)),
                  _q("c", "conflict", "led a team of 8", str(role.id))]
     run = _run(user, questions=questions)
-    payload = runs.apply_answers(run, [_ans("n", yes=False)])
+    payload = runs.apply_answers(run, _snap(run), [_ans("n", yes=False)])
     assert payload["declined_topics"] == ["kubernetes"]
     assert payload["declined_ids"] == ["g", "n", "c"]
 
@@ -259,8 +339,8 @@ def test_answers_save_a_label_the_answer_and_the_question(user, role):
          "text": "How many people did you lead?"},
     ]
     run = _run(user, questions=questions)
-    runs.apply_answers(run, [_ans("g", text="Two years, for AWS accounts."), _ans("n", text="From 2 s to 300 ms."),
-                             _ans("c", text="5, and I co-led.")])
+    runs.apply_answers(run, _snap(run), [_ans("g", text="Two years, for AWS accounts."),
+                                         _ans("n", text="From 2 s to 300 ms."), _ans("c", text="5, and I co-led.")])
     facts = {e.title: e for e in BankEntry.objects.filter(kind="fact")}
     assert set(facts) == {"Terraform", "Figure for Backend Engineer", "Correction for Backend Engineer"}
     day = timezone.localdate().isoformat()
@@ -281,7 +361,7 @@ def test_answer_title_and_source_note_are_clamped(user):
     long_role = BankEntry.objects.create(user=user, kind="role", title="R" * runs.ENTRY_TITLE_MAX, position=0)
     question = {"id": "n", "kind": "number", "topic": "speed", "entry_id": str(long_role.id), "text": "Q" * 300}
     run = _run(user, questions=[question], title="J" * runs.JOB_TITLE_MAX)
-    runs.apply_answers(run, [_ans("n", text="About 40%.")])
+    runs.apply_answers(run, _snap(run), [_ans("n", text="About 40%.")])
     fact = BankEntry.objects.get(kind="fact")
     assert len(fact.title) <= runs.ENTRY_TITLE_MAX and fact.title.startswith("Figure for RRR")
     assert len(fact.source_note) <= runs.SOURCE_NOTE_MAX and fact.source_note.startswith("Answered ")
@@ -337,8 +417,198 @@ def test_answer_about_a_fact_attaches_to_the_facts_parent(user, role):
     loose = BankEntry.objects.create(user=user, kind="fact", title="Loose", detail="No parent.")
     questions = [_q("c", "conflict", "team of 8", str(fact.id)), _q("n", "number", "speed", str(loose.id))]
     run = _run(user, questions=questions)
-    runs.apply_answers(run, [_ans("c", text="It was 5."), _ans("n", text="2x faster.")])
+    runs.apply_answers(run, _snap(run), [_ans("c", text="It was 5."), _ans("n", text="2x faster.")])
     correction = BankEntry.objects.get(detail="It was 5.")
     assert (correction.parent_id, correction.title) == (role.id, "Correction for Backend Engineer")
     figure = BankEntry.objects.get(detail="2x faster.")
     assert figure.parent_id is None
+
+
+# --- Fix C4: answers are idempotent and never strand a run -------------------------------------------------------
+
+def test_the_same_answers_twice_save_one_set_and_return_the_same_payload(user, role):
+    questions = [_q("g", "gap", "Terraform"), _q("n", "number", "search speed", str(role.id)), _q("k", "gap", "Kafka")]
+    run = _run(user, questions=questions)
+    answers = [_ans("g", text="Two years."), _ans("n", text="From 2 s to 300 ms."), _ans("k", yes=False)]
+    first = runs.apply_answers(run, _snap(run), answers)
+    again = runs.apply_answers(TailorRun.objects.get(pk=run.pk), _snap(run), answers)
+    assert again == first
+    assert first["declined_topics"] == ["Kafka"] and first["declined_ids"] == ["k"]
+    facts = BankEntry.objects.filter(user=user, kind="fact")
+    assert facts.count() == 2
+    run.refresh_from_db()
+    saved = {e.detail: str(e.id) for e in facts}
+    assert run.answers == {
+        "g": {"kind": "gap", "topic": "Terraform", "has_experience": True, "text": "Two years.",
+              "entry_id_saved": saved["Two years."]},
+        "n": {"kind": "number", "topic": "search speed", "has_experience": True, "text": "From 2 s to 300 ms.",
+              "entry_id_saved": saved["From 2 s to 300 ms."]},
+        "k": {"kind": "gap", "topic": "Kafka", "has_experience": False, "text": "", "entry_id_saved": None},
+    }
+
+
+def test_a_retry_after_a_failure_rebuilds_the_identical_payload(user, role):
+    """The answers are saved, then the request fails before the graph resumes (a budget refusal, a lost lease, a dead
+    process): the run is still paused with its questions, and a retry gets exactly the payload the first try built,
+    whether it resends the answers or not."""
+    questions = [_q("g", "gap", "Terraform"), _q("c", "conflict", "led a team of 8", str(role.id))]
+    run = _run(user, questions=questions)
+    payload = runs.apply_answers(run, _snap(run), [_ans("g", yes=False), _ans("c", text="It was 5.")])
+    fresh = TailorRun.objects.get(pk=run.pk)
+    assert fresh.pending_questions == questions
+    assert runs.resume_payload(fresh, _snap(fresh)) == payload
+    assert runs.apply_answers(fresh, _snap(fresh), [_ans("g", yes=False), _ans("c", text="It was 5.")]) == payload
+    assert payload["declined_topics"] == ["Terraform"] and payload["declined_ids"] == ["g"]
+    assert BankEntry.objects.filter(user=user, kind="fact").count() == 1
+
+
+def test_resume_payload_needs_the_answers_applied_first(user):
+    run = _run(user, questions=[_q()])
+    with pytest.raises(ValueError):
+        runs.resume_payload(run, _snap(run))
+
+
+def test_changed_answers_to_an_answered_pause_are_refused(user):
+    run = _run(user, questions=[_q()])
+    runs.apply_answers(run, _snap(run), [_ans(text="Used it daily.")])
+    for changed in ([_ans(text="Used it weekly.")], [_ans(yes=False)], []):
+        with pytest.raises(ValidationError):
+            runs.apply_answers(TailorRun.objects.get(pk=run.pk), _snap(run), changed)
+    assert list(BankEntry.objects.values_list("detail", flat=True)) == ["Used it daily."]
+
+
+def test_mark_resumed_clears_the_questions_and_keeps_the_answers(user):
+    run = _run(user, questions=[_q()])
+    runs.apply_answers(run, _snap(run), [_ans()])
+    runs.mark_resumed(run)
+    assert run.pending_questions == []
+    fresh = TailorRun.objects.get(pk=run.pk)
+    assert fresh.pending_questions == [] and set(fresh.answers) == {QID}
+    # The next pause's answers join the record.
+    conflict = [_q("c1-1", "conflict", "led a team of 8")]
+    TailorRun.objects.filter(pk=run.pk).update(pending_questions=conflict)
+    runs.apply_answers(TailorRun.objects.get(pk=run.pk), _snap(run, questions=conflict), [_ans("c1-1", yes=False)])
+    assert set(TailorRun.objects.get(pk=run.pk).answers) == {QID, "c1-1"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_answers_on_two_connections_save_one_set(user, monkeypatch):
+    """Two requests answer the same pause at once, each on its own connection. The first is held inside its
+    transaction while the second runs: the row lock makes the second wait, then see the answers and save nothing."""
+    run = _run(user, questions=[_q()])
+    first_inside, second_done = threading.Event(), threading.Event()
+    create = BankEntry.objects.create
+
+    def held_create(**kwargs):
+        if threading.current_thread().name == "first":
+            first_inside.set()
+            second_done.wait(timeout=1.5)  # long enough for an unlocked second request to finish first
+        return create(**kwargs)
+
+    monkeypatch.setattr(BankEntry.objects, "create", held_create)
+    results, errors = {}, []
+
+    def answer(name):
+        try:
+            results[name] = runs.apply_answers(TailorRun.objects.get(pk=run.pk), _snap(run), [_ans()])
+        except Exception as exc:  # noqa: BLE001 - surfaced by the assert below
+            errors.append(exc)
+        finally:
+            if name == "second":
+                second_done.set()
+            connection.close()
+
+    first = threading.Thread(target=answer, args=("first",), name="first")
+    first.start()
+    assert first_inside.wait(timeout=5)
+    second = threading.Thread(target=answer, args=("second",), name="second")
+    second.start()
+    first.join(timeout=10)
+    second.join(timeout=10)
+    assert not errors
+    assert BankEntry.objects.filter(user=user, kind="fact").count() == 1
+    assert results["first"] == results["second"]
+
+
+# --- Fix C round 2: the graph's interrupt is the record of what was asked --------------------------------------
+
+def _paused_graph(monkeypatch, user, run, questions):
+    """The real tailoring graph on `run`'s thread (an in-memory saver), run until find_gaps asks `questions`."""
+    monkeypatch.setattr(calls, "select_entries", lambda entries, posting, *, visitor_id: {"entry_ids": []})
+    monkeypatch.setattr(calls, "find_gaps", lambda entries, posting, *, visitor_id: {"questions": list(questions)})
+    app, config = graph.build(InMemorySaver()), {"configurable": {"thread_id": str(run.id)}}
+    app.invoke(graph.initial_state("Platform Engineer.", runs._bank_dicts(user), visitor_id=None), config)
+    return app, config
+
+
+def test_paused_questions_come_from_the_real_graphs_interrupt(monkeypatch, user, role):
+    questions = [_q("g", "gap", "terraform"), _q("n", "number", "search speed", str(role.id))]
+    run = _run(user, questions=questions)
+    app, config = _paused_graph(monkeypatch, user, run, questions)
+    snapshot = app.get_state(config)
+    assert snapshot.next == ("ask",)
+    assert runs.paused_questions(run, snapshot) == questions
+
+
+def test_a_retry_after_mark_resumed_still_carries_the_declined_data(monkeypatch, user, role):
+    """mark_resumed ran, then the worker died before LangGraph saved the checkpoint past `ask`: the graph is still at
+    `ask` and `pending_questions` is empty. The retry's payload comes from the graph's interrupt plus the recorded
+    answers, so the declined gap topic and the declined number question are still in it."""
+    questions = [_q("g", "gap", "terraform"), _q("n", "number", "search speed", str(role.id)),
+                 _q("k", "gap", "kafka")]
+    run = _run(user, questions=questions)
+    app, config = _paused_graph(monkeypatch, user, run, questions)
+    payload = runs.apply_answers(run, app.get_state(config), [_ans("g", yes=False), _ans("n", yes=False),
+                                                              _ans("k", text="Two years of Kafka.")])
+    assert payload["declined_topics"] == ["terraform"] and payload["declined_ids"] == ["g", "n"]
+    runs.mark_resumed(run)
+    fresh = TailorRun.objects.get(pk=run.pk)
+    assert fresh.pending_questions == [] and app.get_state(config).next == ("ask",)
+    assert runs.resume_payload(fresh, app.get_state(config)) == payload
+    # Re-sending the recorded answers is accepted too, and saves nothing new.
+    again = runs.apply_answers(fresh, app.get_state(config), [_ans("g", yes=False), _ans("n", yes=False),
+                                                               _ans("k", text="Two years of Kafka.")])
+    assert again == payload and BankEntry.objects.filter(kind="fact").count() == 1
+    # The payload resumes the real graph past `ask`, with the declines applied.
+    monkeypatch.setattr(calls, "rewrite", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("stop here")))
+    with pytest.raises(RuntimeError, match="stop here"):
+        app.invoke(Command(resume=payload), config)
+    values = app.get_state(config).values
+    assert values["declined_topics"] == ["terraform"] and len(values["answer_notes"]) == 1
+
+
+def test_answers_are_refused_unless_the_graph_is_paused_at_ask(monkeypatch, user, role):
+    run = _run(user, questions=[_q()])
+    for snapshot in (_snap(run, at=("rewrite",)), _snap(run, at=()), _snap(run, at=("score",))):
+        with pytest.raises(runs.RunNotPaused):
+            runs.apply_answers(run, snapshot, [_ans()])
+        with pytest.raises(runs.RunNotPaused):
+            runs.resume_payload(run, snapshot)
+    assert not BankEntry.objects.filter(kind="fact").exists()
+    # A real finished run is not paused either.
+    monkeypatch.setattr(calls, "select_entries", lambda entries, posting, *, visitor_id: {"entry_ids": []})
+    monkeypatch.setattr(calls, "find_gaps", lambda entries, posting, *, visitor_id: {"questions": []})
+    monkeypatch.setattr(calls, "rewrite", lambda *a, **kw: {"draft": {"summary": "", "roles": [], "skills": []}})
+    monkeypatch.setattr(calls, "fact_check", lambda *a, **kw: {"findings": []})
+    monkeypatch.setattr(calls, "score", lambda *a, **kw: {"match_score": 90, "good_enough": True, "advice": []})
+    app, config = graph.build(InMemorySaver()), {"configurable": {"thread_id": str(run.id)}}
+    app.invoke(graph.initial_state("Platform Engineer.", [], visitor_id=None), config)
+    with pytest.raises(runs.RunNotPaused):
+        runs.apply_answers(run, app.get_state(config), [_ans()])
+
+
+def test_a_snapshot_of_another_runs_thread_is_refused(monkeypatch, user, role):
+    """Answers and resume payloads are checked against the run's own thread: a snapshot read from another run (a
+    mixed-up config) is RunNotPaused, even when that thread waits at `ask` with the same question ids."""
+    run = _run(user, questions=[_q()])
+    other = _run(user, questions=[_q()])
+    for snapshot in (_snap(run, thread_id=str(other.id)), _snap(run, thread_id="")):
+        with pytest.raises(runs.RunNotPaused):
+            runs.apply_answers(run, snapshot, [_ans()])
+        with pytest.raises(runs.RunNotPaused):
+            runs.resume_payload(run, snapshot)
+    app, config = _paused_graph(monkeypatch, user, other, [_q()])
+    with pytest.raises(runs.RunNotPaused):
+        runs.apply_answers(run, app.get_state(config), [_ans()])
+    assert not BankEntry.objects.filter(kind="fact").exists()
+    assert runs.apply_answers(other, app.get_state(config), [_ans()])["declined_ids"] == []

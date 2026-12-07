@@ -474,10 +474,16 @@ def _env_effort(name: str, default: str) -> str:
 # The tailoring workflow's model calls (apps/ai/tailor/calls.py): Haiku selects, finds gaps, and scores; Sonnet
 # rewrites and fact-checks. Each step's reply cap (thinking counts toward it) and effort, overridable per step, for
 # example TAILOR_MAX_TOKENS_REWRITE or TAILOR_EFFORT_FACT_CHECK. A tight cap keeps each step's reservation small.
+# The caps come from the approved live eval run of 2026-12-06 (docs/evals/tailoring-scorecard.md; output tokens from
+# the reservation telemetry), whose largest replies, thinking included, were: select 200, gaps 521, rewrite 655,
+# fact_check 225, score 648. Each cap leaves headroom over that. Rewrite gets the most (3000): a bigger bank than the
+# eval banks writes more roles and bullets, and every bullet and skill cites entry UUIDs (about 20 to 25 tokens each).
+# Fact_check stays at 2500 because it returns every finding (up to a safety cap of 50), so its reply can be far
+# longer than the measured 225.
 _TAILOR_STEPS = {
-    "select": (1500, "low"),
-    "gaps": (2000, "low"),
-    "rewrite": (5000, "medium"),
+    "select": (800, "low"),
+    "gaps": (1200, "low"),
+    "rewrite": (3000, "medium"),
     "fact_check": (2500, "low"),
     "score": (1000, "low"),
 }
@@ -488,8 +494,11 @@ TAILOR_MAX_TOKENS = {
 TAILOR_EFFORT = {
     step: _env_effort(f"TAILOR_EFFORT_{step.upper()}", effort) for step, (_tokens, effort) in _TAILOR_STEPS.items()
 }
-# The most bank text sent in one call, in characters: whole entries are dropped from the end past it.
-TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "24000", minimum=2000)
+# The most bank text sent in one call, in characters: whole entries are dropped from the end past it. 12000 (James,
+# 2026-12-07) keeps the whole-run worst-case reservation for a bank at the cap near $0.45 (`tailor.stretch`, priced
+# from the start of a run: about $0.46 with a 2,000-character posting, $0.52 with the longest); 24000 put it near
+# $0.75.
+TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
 
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.

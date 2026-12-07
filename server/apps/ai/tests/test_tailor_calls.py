@@ -123,7 +123,7 @@ def test_bank_block_is_deterministic():
 
 
 def test_bank_block_is_bounded(settings):
-    settings.TAILOR_BANK_MAX_CHARS = 24000
+    settings.TAILOR_BANK_MAX_CHARS = 12000
     entries = [
         _entry(f"00000000-0000-4000-8000-{i:012d}", "role", f"Role {i}", organization="Org",
                bullets=[f"Did thing {i}-{b} " + "x" * 120 for b in range(3)])
@@ -609,7 +609,7 @@ def _roles(n, prefix="00000000"):
 
 
 def test_bounding_never_drops_entries_added_during_the_run(settings):
-    settings.TAILOR_BANK_MAX_CHARS = 24000
+    settings.TAILOR_BANK_MAX_CHARS = 12000
     bank = _roles(300)
     answers = [_entry(f"a0000000-0000-4000-8000-{i:012d}", "fact", f"Answer {i}", detail="Used it daily.")
                for i in range(3)]
@@ -624,7 +624,7 @@ def test_bounding_never_drops_entries_added_during_the_run(settings):
 
 
 def test_bounding_never_shows_a_fact_without_its_parent(settings):
-    settings.TAILOR_BANK_MAX_CHARS = 24000
+    settings.TAILOR_BANK_MAX_CHARS = 12000
     bank = []
     for i, role in enumerate(_roles(300)):
         bank += [role, _entry(f"f0000000-0000-4000-8000-{i:012d}", "fact", f"Fact {i}", detail="y" * 50,
@@ -638,7 +638,7 @@ def test_bounding_never_shows_a_fact_without_its_parent(settings):
 
 
 def test_bounding_drops_unselected_entries_first_then_parentless_skills(settings):
-    settings.TAILOR_BANK_MAX_CHARS = 24000
+    settings.TAILOR_BANK_MAX_CHARS = 12000
     roles = _roles(300)
     skills = [_entry(f"50000000-0000-4000-8000-{i:012d}", "skill", f"Skill {i}") for i in range(40)]
     selected = [r["id"] for r in roles[-20:]] + [s["id"] for s in skills[:5]]
@@ -779,3 +779,16 @@ def test_an_unplaceable_finding_is_kept_with_no_targets(fake_script):
     assert (finding["claim"], finding["targets"]) == ("", [])
     out, removed = graph.remove_claims(draft, [finding])
     assert out == draft and removed == []
+
+
+# --- Fix C2: reply caps from the measured run -------------------------------------------------------------------
+
+def test_tailor_reply_caps_default_to_the_measured_run_with_headroom():
+    from config import settings as config_settings
+
+    defaults = {step: tokens for step, (tokens, _effort) in config_settings._TAILOR_STEPS.items()}
+    assert defaults == {"select": 800, "gaps": 1200, "rewrite": 3000, "fact_check": 2500, "score": 1000}
+    # The live run's most output per step (thinking included), from docs/evals/tailoring-scorecard.md: every cap
+    # sits above it.
+    measured = {"select": 200, "gaps": 521, "rewrite": 655, "fact_check": 225, "score": 648}
+    assert all(defaults[step] > measured[step] for step in measured)

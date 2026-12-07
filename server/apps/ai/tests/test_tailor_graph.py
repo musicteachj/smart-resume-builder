@@ -6,7 +6,7 @@ import uuid
 import pytest
 from django.conf import settings
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import Command
+from langgraph.types import Command, PregelTask, StateSnapshot
 
 from apps.ai import pricing
 from apps.ai.tailor import calls, graph, stretch
@@ -240,20 +240,71 @@ def _one(step, bound):
     return pricing.reservation_micros([pricing.Attempt(model, settings.TAILOR_MAX_TOKENS[step])], bound)
 
 
-def test_stretch_cost_table():
-    bound = 9_000
-    select, gaps, rewrite, check, score = (_one(s, bound) for s in ("select", "gaps", "rewrite", "fact_check",
-                                                                     "score"))
-    assert stretch.cost_micros("select", 0, bound) == select + gaps
-    assert stretch.cost_micros("rewrite", 0, bound) == rewrite + check
-    assert stretch.cost_micros("rewrite", 1, bound) == rewrite + check
-    assert stretch.cost_micros("score", 0, bound) == score + rewrite + check
-    assert stretch.cost_micros("score", 1, bound) == score + rewrite + check
-    assert stretch.cost_micros("score", 2, bound) == score
-    assert stretch.STARTS == ("select", "rewrite", "score")
-    for node in ("ask", "find_gaps", "fact_check", "finish", "nope"):
+# Fix C1: a stretch runs pause to pause, and no pause is guaranteed, so it is priced to the end of the run.
+FROM_START = ("select", "gaps", "rewrite", "fact_check", "score", "rewrite", "fact_check", "score")
+AFTER_GAP_PAUSE = ("rewrite", "fact_check", "score", "rewrite", "fact_check", "score")
+AFTER_CONFLICT_PAUSE = ("rewrite", "fact_check", "score")
+
+
+def test_stretch_steps_run_to_the_end_of_the_run():
+    assert stretch.steps("select", 0) == FROM_START
+    assert stretch.steps("ask", 0) == AFTER_GAP_PAUSE  # resuming after a gap pause: `ask` runs next, then rewrite
+    assert stretch.steps("ask", 1) == AFTER_CONFLICT_PAUSE  # after a conflict pause the last rewrite is left
+    assert stretch.steps("rewrite", 0) == AFTER_GAP_PAUSE and stretch.steps("rewrite", 1) == AFTER_CONFLICT_PAUSE
+    # The graph's own `next` tuple is accepted as it comes from `get_state()`.
+    assert stretch.steps(("ask",), 1) == AFTER_CONFLICT_PAUSE
+    assert stretch.steps(("__start__",), 0) == FROM_START
+    # A run picked up mid-stretch (a dropped connection) is priced from the node that runs next.
+    assert stretch.steps("find_gaps", 0) == FROM_START[1:]
+    assert stretch.steps("fact_check", 1) == ("fact_check", "score", "rewrite", "fact_check", "score")
+    assert stretch.steps("score", 1) == ("score", "rewrite", "fact_check", "score")
+    assert stretch.steps("score", 2) == ("score",)
+    assert stretch.steps("finish", 2) == () == stretch.steps((), 2)
+    for bad in ("nope", ("ask", "rewrite")):
         with pytest.raises(ValueError):
-            stretch.cost_micros(node, 0, bound)
+            stretch.steps(bad, 0)
+
+
+def test_stretch_cost_is_the_sum_of_single_attempt_reservations():
+    bound = 9_000
+    for node, rewrites, expected in (("select", 0, FROM_START), ("ask", 0, AFTER_GAP_PAUSE),
+                                     ("ask", 1, AFTER_CONFLICT_PAUSE), (("ask",), 1, AFTER_CONFLICT_PAUSE)):
+        assert stretch.cost_micros(node, rewrites, bound) == sum(_one(s, bound) for s in expected)
+    assert stretch.cost_micros("finish", 2, bound) == 0
+    assert stretch.STARTS == {"start": ("select", 0), "after_gaps": ("ask", 0), "after_conflict": ("ask", 1)}
+
+
+def test_stretch_steps_match_the_real_graph_in_the_worst_case(monkeypatch):
+    """Nothing asked, a fact-check that asks nothing, and a score never good enough: the longest run the graph can
+    make without pausing makes exactly the calls `steps` prices, from the start and from each pause."""
+    fake = Calls(monkeypatch, scores=[BAD])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    assert "__interrupt__" not in out
+    assert tuple(fake.names()) == stretch.steps("select", 0)
+
+    # After a gap pause.
+    fake = Calls(monkeypatch, questions=[_question()], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config)
+    snap = app.get_state(config)
+    assert snap.next == ("ask",)
+    fake.log.clear()
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": []}), config)
+    assert "__interrupt__" not in out
+    assert tuple(fake.names()) == stretch.steps(snap.next, snap.values.get("rewrites") or 0)
+
+    # After a conflict pause.
+    conflict = _finding("Led a team of 8.", "conflict", ROLE, "How many people did you lead?")
+    fake = Calls(monkeypatch, findings=[[conflict], []], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config)
+    snap = app.get_state(config)
+    assert snap.next == ("ask",) and snap.values["rewrites"] == 1
+    fake.log.clear()
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": []}), config)
+    assert "__interrupt__" not in out
+    assert tuple(fake.names()) == stretch.steps(snap.next, snap.values["rewrites"])
 
 
 # --- R2: conflict questions ------------------------------------------------------------------
@@ -468,17 +519,21 @@ def test_select_summary_counts_entries(monkeypatch):
 
 # --- the stretch input bound -----------------------------------------------------------------------------------
 
-def test_input_bound_covers_the_bank_twice_and_the_posting():
+def test_input_bound_covers_the_bank_the_draft_room_and_the_posting():
     bank = _bank()
     bound = stretch.input_bound(bank, POSTING)
     block = calls.bank_block(bank)
-    assert bound > 2 * len(block.encode()) + len(POSTING.encode()) + pricing.INPUT_OVERHEAD_TOKENS
+    floor = len(block.encode()) + stretch._NOTES_ALLOWANCE + len(POSTING.encode()) + pricing.INPUT_OVERHEAD_TOKENS
+    assert bound > floor
     assert stretch.input_bound(bank, POSTING * 50) > bound
-    # Past the notes allowance, the draft room grows with the bank, so the bound grows by twice what was added.
-    bigger = bank + [_entry(NEW, "project", "Another", detail="x" * 18_000)]
+    # A bigger bank grows the bound by at least what was added. Under the default cap (12000 characters) the bank
+    # block never passes the notes allowance, so the draft room stays the notes allowance.
+    assert settings.TAILOR_BANK_MAX_CHARS < stretch._NOTES_ALLOWANCE
+    bigger = bank + [_entry(NEW, "project", "Another", detail="x" * 9_000)]
     big_block = calls.bank_block(bigger)
-    assert stretch.input_bound(bigger, POSTING) > 2 * len(big_block.encode()) + pricing.INPUT_OVERHEAD_TOKENS
-    assert stretch.input_bound(bigger, POSTING) > bound + 18_000
+    assert NEW in big_block
+    assert stretch.input_bound(bigger, POSTING) > len(big_block.encode()) + stretch._NOTES_ALLOWANCE
+    assert stretch.input_bound(bigger, POSTING) > bound + 9_000
     # The bank is measured as the calls send it, cut to TAILOR_BANK_MAX_CHARS: an entry that doesn't fit adds nothing.
     huge = bigger + [_entry(uuid.uuid4().hex, "project", "Huge", detail="y" * 50_000)]
     assert stretch.input_bound(huge, POSTING) <= stretch.input_bound(bigger, POSTING)
@@ -594,7 +649,7 @@ def _big_bank():
 
 
 def test_rewrite_fact_check_and_score_see_one_bounded_set_with_the_answers(monkeypatch):
-    assert settings.TAILOR_BANK_MAX_CHARS == 24000  # the default, which 300 roles pass
+    assert settings.TAILOR_BANK_MAX_CHARS == 12000  # the default, which 300 roles pass
     bank = _big_bank()
     question = _question("speed", kind="number", entry_id=bank[-1]["id"])
     fake = Calls(monkeypatch, selected=[], questions=[question], scores=[BAD])
@@ -635,3 +690,97 @@ def test_declined_ids_decide_alone_when_present(monkeypatch):
     assert state["declined_topics"] == ["search"]
     assert state["answer_notes"] == []  # no "no figure" note for the answered number question
     assert not any("figure" in line for line in fake.seen("rewrite")["notes"])
+
+
+# --- Fix C5: why the input bound holds -------------------------------------------------------------------------
+
+def test_the_draft_room_is_bytes_against_a_reply_capped_in_tokens():
+    """A small bank can write a draft bigger than its own bank block, so the room for the draft isn't sized from the
+    draft. It holds because it is counted in bytes (one token is at least one byte) and is never less than the notes
+    allowance, which is several times the most tokens a rewrite can reply with."""
+    assert stretch._NOTES_ALLOWANCE >= 4 * settings.TAILOR_MAX_TOKENS["rewrite"]
+    small = [_entry(ROLE, "role", "Backend Engineer", organization="Northwind")]
+    block = len(calls.bank_block(small).encode())
+    assert block < settings.TAILOR_MAX_TOKENS["rewrite"]  # the draft can outgrow this bank's block...
+    # ...and the bound still has room for the notes allowance (in bytes) on top of the bank and the posting.
+    assert stretch.input_bound(small, POSTING) > stretch._NOTES_ALLOWANCE + block + len(POSTING.encode())
+
+
+# --- Fix C round 4: what runs next, from a snapshot ------------------------------------------------------------
+
+class _Killed(BaseException):
+    """A hard kill (SIGKILL, OOM) while LangGraph saves a checkpoint."""
+
+
+class _KillingSaver(InMemorySaver):
+    """Dies while saving the checkpoint after the first rewrite: that rewrite's writes are saved, its checkpoint not."""
+
+    armed = True
+
+    def put(self, config, checkpoint, metadata, new_versions):
+        if self.armed and checkpoint["channel_values"].get("rewrites") == 1:
+            raise _Killed()
+        return super().put(config, checkpoint, metadata, new_versions)
+
+
+def test_stretch_from_a_thread_killed_after_its_first_rewrite(monkeypatch):
+    fake = Calls(monkeypatch, scores=[BAD])
+    saver = _KillingSaver()
+    app, config = graph.build(saver), _config()
+    with pytest.raises(_Killed):
+        app.invoke(graph.initial_state(POSTING, _bank(), visitor_id=VISITOR), config, durability="sync")
+    snap = app.get_state(config)
+    # `next` leaves out a task whose writes were saved: the rewrite already ran, and the values hold its writes.
+    assert snap.next == () and [t.name for t in snap.tasks] == ["rewrite"] and snap.values["rewrites"] == 1
+    expected = ("fact_check", "score", "rewrite", "fact_check", "score")
+    assert stretch.stretch_from(snap) == expected
+    assert stretch.cost_of(stretch.stretch_from(snap), 9_000) == sum(_one(s, 9_000) for s in expected)
+    saver.armed = False
+    fake.log.clear()
+    app.invoke(None, config)
+    assert tuple(fake.names()) == expected  # what really ran after the restart
+
+
+def test_stretch_from_a_thread_that_never_started_prices_the_whole_run(monkeypatch):
+    fake = Calls(monkeypatch, scores=[BAD])
+    app, config = _graph(), _config()
+    snap = app.get_state(config)
+    assert snap.created_at is None and snap.next == ()  # no checkpoint at all: a new run
+    assert stretch.stretch_from(snap) == FROM_START
+    _start(app, config)
+    assert tuple(fake.names()) == FROM_START
+
+
+def test_stretch_from_a_paused_and_a_finished_graph(monkeypatch):
+    Calls(monkeypatch, questions=[_question()], scores=[BAD])
+    app, config = _graph(), _config()
+    _start(app, config)
+    assert stretch.stretch_from(app.get_state(config)) == AFTER_GAP_PAUSE
+    app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": []}), config)
+    done = app.get_state(config)
+    assert done.next == () and done.created_at is not None
+    assert stretch.stretch_from(done) == ()
+
+
+def _snapshot(next_nodes, done=(), rewrites=0):
+    """A snapshot with a saved checkpoint, `next_nodes` to run, and `done` tasks whose writes were saved."""
+    config = {"configurable": {"thread_id": "t", "checkpoint_ns": "", "checkpoint_id": "c-1"}}
+    tasks = tuple(PregelTask(f"t-{n}", n, (), result={}) for n in done)
+    return StateSnapshot(values={"rewrites": rewrites}, next=next_nodes, config=config, metadata=None,
+                         created_at="2026-12-07T00:00:00+00:00", parent_config=None, tasks=tasks, interrupts=())
+
+
+def test_stretch_from_each_finished_node():
+    at_check = _snapshot(("fact_check",), rewrites=1)
+    assert stretch.stretch_from(at_check) == ("fact_check", "score") + AFTER_CONFLICT_PAUSE
+    assert stretch.stretch_from(_snapshot((), done=("__start__",))) == FROM_START
+    assert stretch.stretch_from(_snapshot((), done=("select",))) == FROM_START[1:]
+    assert stretch.stretch_from(_snapshot((), done=("find_gaps",))) == AFTER_GAP_PAUSE
+    assert stretch.stretch_from(_snapshot((), done=("ask",), rewrites=1)) == AFTER_CONFLICT_PAUSE
+    assert stretch.stretch_from(_snapshot((), done=("rewrite",), rewrites=2)) == ("fact_check", "score")
+    assert stretch.stretch_from(_snapshot((), done=("fact_check",), rewrites=1)) == ("score",) + AFTER_CONFLICT_PAUSE
+    assert stretch.stretch_from(_snapshot((), done=("score",), rewrites=1)) == AFTER_CONFLICT_PAUSE
+    assert stretch.stretch_from(_snapshot((), done=("score",), rewrites=2)) == ()
+    assert stretch.stretch_from(_snapshot((), done=("finish",), rewrites=2)) == ()
+    with pytest.raises(ValueError):
+        stretch.stretch_from(_snapshot((), done=("rewrite", "score")))
