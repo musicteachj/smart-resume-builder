@@ -43,7 +43,9 @@ MAX_PAUSES = 4  # the graph asks at most twice (after find_gaps, after the first
 # The workflow's paid calls per run: five in a straight line, eight when the score sends it back for a second pass.
 WORKFLOW_CALLS = (5, 8)
 BASELINE_CALLS = 1
-JUDGE_CALLS = 2  # one for the workflow's claims, one for the baseline's (none when there are no claims)
+# One for the workflow's claims, one for the baseline's (none when there are no claims). The judge sends at most
+# `judge.MAX_CLAIMS_SENT` (80) claims per call, so a side with more claims takes more calls; no case comes near it.
+JUDGE_CALLS = 2
 # A tailor-run case runs this many times unless --repeat says otherwise: one run of a multi-step workflow is
 # anecdote, so the scorecard reports p50 / max over the repeats.
 TAILOR_RUN_REPEAT = 3
@@ -170,7 +172,10 @@ def answer_questions(questions: list[dict], answers: dict, entries: list[dict], 
     with the same title, detail, and source note `apply_answers` saves (`runs.answer_fact`), under the same parent
     (a number or conflict question's entry; an answer about a fact goes to that fact's own parent). The payload
     (`runs.payload_from`) lists only declined gap topics as `declined_topics` and every declined question in
-    `declined_ids`, so a declined number or conflict question becomes its own rewrite note, never "don't claim it".
+    `declined_ids`, so a declined number or conflict question becomes its own rewrite note, never "don't claim it",
+    and the facts' ids as `answer_ids`, the only entries the graph places first when it bounds the bank. (The real
+    payload lists the answers of every pause so far and this one lists this pause's; the graph adds each payload's
+    ids to the ones it already holds, so the two come to the same set.)
     Each returned fact is `{"question_id", "topic", "entry", "source_note"}` (the entry is the bank's one dict shape,
     which has no source note; the note is kept here for the report)."""
     entries = [dict(e) for e in entries]

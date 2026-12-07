@@ -4,36 +4,46 @@ the saved result. Nothing here calls the graph or a model.
 The contract for the streaming views (start a run, stream its steps, pause on questions, accept answers, resume,
 continue after a dropped connection). Every request that drives a run follows it:
 
-1. Claim first. `token = claim(run)`; None means another request drives the run: answer 409 and stop. Everything
-   below happens while holding the lease, and every exit after this point calls `release(run, token, status)` (in a
-   `finally`), with the status the run is left in.
+0. Before creating a NEW run (never for an existing one): `check_can_start(user)`. A guest at the demo's résumé cap
+   or storage cap is refused (`DemoLimitReached`, the résumé API's 400) before anything is claimed or spent, since a
+   finished run saves a new résumé (`save_result`). Accounts are never refused.
+1. Claim first. `token = claim(run)`; None means another request drives the run: answer 409 and stop. A successful
+   claim reloads `run` from its row, so `run.status`, `run.result_resume_id`, and `run.answers` are what the row
+   holds now, never what was read before the claim. Everything below happens while holding the lease, and every
+   exit after this point calls `release(run, token, status)` (in a `finally`), with the status the run is left in.
 2. Read the graph while holding the lease. Open the run's saver (`checkpoints.open_saver()`), build the graph, and
    `snap = app.get_state({"configurable": {"thread_id": str(run.id)}})`. Every decision below uses this snapshot:
    never one read before the claim (another request may have moved the run since), and never
    `run.pending_questions` (a display copy).
-3. Decide "done" from the run, never from `snap.next == ()` alone: a run is done when `run.status` is done and
-   `run.result_resume_id` is set (`save_result` ran after the `finish` step). An empty `next` is also what a thread
-   that never started looks like (no checkpoint at all: `snap.created_at` is None), and what a thread looks like
-   when a worker died after a node's writes were saved but before the checkpoint after it (`next` is empty while
-   `snap.tasks` lists that finished node). `stretch.stretch_from(snap)` tells these apart.
+3. Decide "done" from the run as `claim` reloaded it, never from `snap.next == ()` alone: a run is done when
+   `run.status` is done and `run.result_resume_id` is set (`save_result` ran after the `finish` step). An empty
+   `next` is also what a thread that never started looks like (no checkpoint at all: `snap.created_at` is None), and
+   what a thread looks like when a worker died after a node's writes were saved but before the checkpoint after it
+   (`next` is empty while `snap.tasks` lists that finished node). `stretch.stretch_from(snap)` tells these apart.
 4. Answers. `questions = paused_questions(run, snap)`: RunNotPaused (the graph is not waiting at `ask`, or the
    snapshot is not this run's thread) means release and 409. The request names the questions it answers (one answer
    per question shown, a declined one included); if those ids are not exactly the ids in `questions`, the person
    answered a pause the run has left: release and 409. Then `payload = apply_answers(run, snap, answers)`: a
    ValidationError means release and 400. A LangGraph `Command(resume=...)` does not check that a payload fits the
    pause it resumes, so this id check is the only guard against resuming one pause with another's answers.
-5. Preflight once per request, from the same snapshot, before any graph call: `ledger.preflight(amount_micros=
-   stretch.cost_of(stretch.stretch_from(snap), stretch.input_bound(<the current bank's entry_dicts>,
-   run.job_description)), visitor_id=...)`. `stretch_from` prices every case: a new run (no checkpoint yet:
-   `snap.created_at` is None, or no `checkpoint_id` in `snap.config`) from `select`, a pause or a normal checkpoint
-   from `snap.next`, and the died-after-writes window from the node after the finished task. A refusal means
+5. Preflight once per request, from the same snapshot, before any graph call:
+   `ledger.preflight(amount_micros=preflight_micros(run, snap), visitor_id=...)`. Never price it any other way:
+   `preflight_micros` is the one place that picks the bank. A resume at `ask` sends the current bank, so that is what
+   is priced; a stretch that continues from a checkpoint without a resume (a dropped stream, a dead worker) runs on
+   the bank saved in the checkpoint, so it is priced on the larger of that bank and the current one (the person may
+   have deleted entries since). The answer ids are the ones the resume payload carries. `stretch_from` prices
+   every case: a new run (no checkpoint yet: `snap.created_at` is None, or no `checkpoint_id` in `snap.config`) from
+   `select`, a pause or a normal checkpoint from `snap.next`, and the died-after-writes window from the node after
+   the finished task. A refusal means
    release (the run keeps its status) and the friendly 429; for an answer request the answers are already saved, so
    "today's budget is used up, your answers are saved" is true. Both limits apply: the visitor cap
    (`AI_VISITOR_BUDGET_USD`, spent plus the stretch must fit) and the day's room: when the month's budget is mostly
    spent, the day's allowance can drop to `AI_DAILY_FLOOR_USD` ($0.50), or below it when less than that is left.
-   The worst case from the start is about $0.38 to $0.44 for a 22-entry bank and $0.46 to $0.52 for a bank at
-   `TAILOR_BANK_MAX_CHARS` (2,000- to 8,000-character posting), so on such a day a bank at the cap with the longest
-   posting can't pass; the budget settings must be chosen with both limits in mind.
+   The worst case from the start is about $0.38 to $0.44 for a 22-entry bank, $0.46 to $0.52 for a bank at
+   `TAILOR_BANK_MAX_CHARS`, and $0.49 to $0.55 for a bank well past it (2,000- to 8,000-character posting; past the
+   cap the preflight prices the cap's most expensive characters, `stretch.bank_ceiling`, since it can't know which
+   entries the graph will send), so on such a day a bank at the cap with the longest posting can't pass; the budget
+   settings must be chosen with both limits in mind.
 6. Stream without splitting: `app.stream(<the initial state for a new run, Command(resume=payload) at a pause, or
    None to continue from the last checkpoint>, config, stream_mode="updates")` runs until the next interrupt or the
    end. Never stop at `find_gaps` or `fact_check` (no `interrupt_after`, no
@@ -47,7 +57,14 @@ continue after a dropped connection). Every request that drives a run follows it
    example between steps after a re-read, or at the end of the stream), never on the first streamed update.
 10. At a new pause: `run.pending_questions = paused_questions(run, <a fresh snapshot>)` (the display copy), then
     release with status paused. At the end: `save_result(run, <final values>)`, then release with status done. On an
-    error: release with status failed.
+    error: release with status failed. `save_result` checks the guest caps again before it creates the résumé
+    (step 0 makes a refusal there rare: only a guest who filled the cap while the run was going); a refusal raises
+    `DemoLimitReached` like the résumé API, and the run is released as failed with its graph finished. Such a run
+    may be retried once the guest has freed space: claim it, see that its graph has finished
+    (`stretch.stretch_from(snap)` is empty, so the preflight prices nothing and no model is called) and that it has
+    no `result_resume_id`, then `save_result(run, snap.values)` and release with status done. The start check and the
+    save check are not serialized across a guest's runs (the save locks the run's row, not the user's), so two runs
+    finishing together can pass `DEMO_GUEST_MAX_RESUMES` by one; the résumé API's own create has the same gap.
 11. The preflight only reads (no reservation is held across a stretch or a pause); each call's own reservation in
     `service._call` is the real guard on the dollar caps, so the no-strand promise is best effort.
 """
@@ -64,11 +81,12 @@ from rest_framework import serializers
 
 from apps.ai import service
 from apps.bank.models import BankEntry
+from apps.demo.quotas import check_guest_write
 from apps.resumes.models import Resume
 from apps.resumes.serializers import MONTH_RE, ResumeContentSerializer, WorkExperienceSerializer
 
 from ..models import TailorRun
-from . import calls, checkpoints
+from . import calls, checkpoints, stretch
 
 logger = logging.getLogger(__name__)
 
@@ -110,8 +128,10 @@ def job_title_from(posting: str) -> str:
 
 def claim(run: TailorRun) -> str | None:
     """Take the run's lease if nobody holds it (or it has expired), in one atomic conditional UPDATE that sets a fresh
-    owner token. Returns the token, or None when another worker holds the lease. Only the token's holder can `renew`
-    or `release` the lease; once it expires, another `claim` takes it and the old token stops working."""
+    owner token, then reload `run` from its row (its status, result, and answers as they are now, not as they were
+    read before the claim). Returns the token, or None when another worker holds the lease (`run` is not reloaded).
+    Only the token's holder can `renew` or `release` the lease; once it expires, another `claim` takes it and the old
+    token stops working."""
     now = timezone.now()
     token = uuid.uuid4()
     until = now + timedelta(seconds=LEASE_SECONDS)
@@ -120,7 +140,7 @@ def claim(run: TailorRun) -> str | None:
     )
     if not taken:
         return None
-    run.lease_until, run.lease_token = until, token
+    run.refresh_from_db()  # the row as it is now: another holder may have moved or finished the run since it was read
     return str(token)
 
 
@@ -156,11 +176,19 @@ def release(run: TailorRun, token: str | None, status: str) -> bool:
 
 def delete_checkpoint_thread(sender, instance, **kwargs) -> None:
     """post_delete receiver (wired in `AiConfig.ready`): drop the run's LangGraph checkpoints, including when the
-    run goes with its user. A checkpointer failure is logged, never raised: it must not fail a deletion."""
+    run goes with its user, once the deletion commits. The saver uses its own autocommit connection, so deleting the
+    thread at once would outlive a deletion that then rolls back; `on_commit` runs it only after the commit (at once
+    when no transaction is open), and never when the deletion rolls back."""
+    transaction.on_commit(lambda run_id=str(instance.id): _delete_thread(run_id), using=kwargs.get("using"))
+
+
+def _delete_thread(run_id: str) -> None:
+    """Delete one run's checkpoint thread. A checkpointer failure is logged, never raised: it must not fail a
+    deletion (which has already committed when this runs)."""
     try:
-        checkpoints.delete_thread(str(instance.id))
+        checkpoints.delete_thread(run_id)
     except Exception:
-        logger.exception("Could not delete the checkpoint thread for tailor run %s", instance.id)
+        logger.exception("Could not delete the checkpoint thread for tailor run %s", run_id)
 
 
 # --- answers -------------------------------------------------------------------------------------------
@@ -316,9 +344,18 @@ def answer_record(question: dict, has_experience: bool, text: str, saved_id: str
     }
 
 
+def answer_entry_ids(recorded: dict | None) -> list[str]:
+    """The bank entries the person's answers saved in this run (`entry_id_saved` of every recorded outcome, every
+    pause so far): the only entries the graph places first when it bounds the bank to TAILOR_BANK_MAX_CHARS, and the
+    ones the preflight's `stretch.input_bound` places first too."""
+    return [r["entry_id_saved"] for r in (recorded or {}).values()
+            if isinstance(r, dict) and isinstance(r.get("entry_id_saved"), str) and r["entry_id_saved"]]
+
+
 def payload_from(questions: list[dict], recorded: dict, entries: list[dict]) -> dict:
     """The graph's resume payload from the recorded outcomes: the bank, the topic of every declined gap question,
-    and the id of every declined question. ValueError when a question has no recorded outcome."""
+    the id of every declined question, and the id of every entry the answers saved (`answer_entry_ids`, over every
+    recorded outcome). ValueError when a question has no recorded outcome."""
     missing = [q["id"] for q in questions if q["id"] not in recorded]
     if missing:
         raise ValueError(f"No answers recorded for {', '.join(missing)}: call apply_answers first")
@@ -327,17 +364,20 @@ def payload_from(questions: list[dict], recorded: dict, entries: list[dict]) -> 
         "entries": entries,
         "declined_topics": [d["topic"] for d in declined if d.get("kind") == "gap"],
         "declined_ids": [d["id"] for d in declined],
+        "answer_ids": answer_entry_ids(recorded),
     }
 
 
 def resume_payload(run: TailorRun, snapshot) -> dict:
     """The graph's resume payload, rebuilt from the questions in its pending `ask` interrupt (`paused_questions`, so
     RunNotPaused unless the graph waits at `ask`) and the answers recorded on the run: `{"entries", "declined_topics",
-    "declined_ids"}`, the current bank (in `entry_dicts` shape), the topic of every declined gap question (no
-    experience), and the id of every declined question (the graph notes a declined number or conflict question by its
-    kind, without treating it as "never claim it"). It never reads `pending_questions`, so a `mark_resumed` that ran
-    before the graph's checkpoint past `ask` was saved loses nothing. The same answers give the same payload while the
-    bank is unchanged. ValueError when a question has no recorded answer (`apply_answers` comes first)."""
+    "declined_ids", "answer_ids"}`, the current bank (in `entry_dicts` shape), the topic of every declined gap
+    question (no experience), the id of every declined question (the graph notes a declined number or conflict
+    question by its kind, without treating it as "never claim it"), and the id of every entry the answers saved (the
+    only entries the graph places first when it bounds the bank). It never reads `pending_questions`, so a
+    `mark_resumed` that ran before the graph's checkpoint past `ask` was saved loses nothing. The same answers give
+    the same payload while the bank is unchanged. ValueError when a question has no recorded answer
+    (`apply_answers` comes first)."""
     questions = paused_questions(run, snapshot)
     run.refresh_from_db(fields=["answers"])
     return _payload(run, questions)
@@ -345,6 +385,13 @@ def resume_payload(run: TailorRun, snapshot) -> dict:
 
 def _payload(run: TailorRun, questions: list[dict]) -> dict:
     return payload_from(questions, run.answers or {}, _bank_dicts(run.user))
+
+
+def preflight_micros(run: TailorRun, snapshot) -> int:
+    """The amount to preflight before driving `run` from `snapshot` (contract step 5): `stretch.preflight_micros`
+    with the current bank, the run's posting, and the answer ids its resume payload carries."""
+    return stretch.preflight_micros(snapshot, _bank_dicts(run.user), run.job_description,
+                                    answer_ids=answer_entry_ids(run.answers))
 
 
 def mark_resumed(run: TailorRun) -> None:
@@ -388,6 +435,13 @@ def _as_uuid(value) -> uuid.UUID | None:
 
 
 # --- the saved result ----------------------------------------------------------------------------------
+
+def check_can_start(user) -> None:
+    """Refuse a new run a guest's demo caps don't allow, before anything is claimed or spent: a finished run saves a
+    new résumé, so this is the résumé API's check (`check_guest_write(user, adding_resume=True)`: the résumé count
+    and the storage cap). Raises `DemoLimitReached` (400); a no-op for accounts. Step 0 of the contract above."""
+    check_guest_write(user, adding_resume=True)
+
 
 def _month(value) -> str:
     """A bank date the résumé accepts: YYYY-MM, or blank for anything else."""
@@ -438,7 +492,12 @@ def save_result(run: TailorRun, state: dict) -> Resume:
     gone), so no AI text can invent a claim there. Every string built here is clamped to the résumé serializer's
     limits (a skill over its limit is dropped, as `calls.normalize_draft` does, since half a skill is no use), and a
     bank date that isn't YYYY-MM is left blank, so validation can't fail after a paid run. `score_before_removal` is
-    set whenever claims were removed: the score was computed on a draft that still had them."""
+    set whenever claims were removed: the score was computed on a draft that still had them.
+
+    The guest caps are checked again (`check_guest_write(user, adding_resume=True)`) just before the résumé is
+    created, under the run's row lock, and raise `DemoLimitReached` like the résumé API. `check_can_start` already
+    refused a guest at the cap before the run spent anything, so this only catches a guest who filled the cap while
+    the run was going. A run that already has its résumé returns it without checking again."""
     if run.result_resume_id:
         return run.result_resume
     limits = _content_limits()
@@ -488,6 +547,9 @@ def save_result(run: TailorRun, state: dict) -> Resume:
         if locked.result_resume_id:  # another worker saved it first
             run.result, run.result_resume = locked.result, locked.result_resume
             return run.result_resume
+        # Not serialized with other runs or résumé creates (this lock is the run's row, not the user's), as in the
+        # résumé API: two saves at once can pass the guest's résumé cap by one.
+        check_guest_write(run.user, adding_resume=True)
         resume = Resume.objects.create(
             user=run.user,
             title=f"Tailored: {run.job_title}"[:RESUME_TITLE_MAX],

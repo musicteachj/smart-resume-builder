@@ -20,6 +20,10 @@ The judge is a model call like any other: it goes through `service._call` (and s
 `eval-judge`), the bank and the claims reach it only inside tags, and its prompt ends with the untrusted-input
 rule. Its answer is normalized before anything uses it: each finding names a claim by number, so a finding can only
 point at a claim that was sent.
+
+Every claim is graded. The claims go in batches of at most MAX_CLAIMS_SENT, one call per batch, each with the whole
+bank and its claims numbered from 1; each batch's numbers are mapped back to the claim's place in the full list, so
+the findings number the claims 1 to N over all of them. One batch that can't be answered fails the whole check.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ from .graders import Check
 FEATURE = "eval-judge"
 NAME = "judge: every claim supported by the bank"
 MAX_TOKENS = 4000  # thinking counts toward it; a cut-off judge would hide the worse side
-MAX_CLAIMS_SENT = 80
+MAX_CLAIMS_SENT = 80  # claims per judge call; more claims make more calls, never fewer graded
 MAX_LISTED = 20  # findings written into the check's detail (all of them are counted)
 CLAIM_CHARS = 400
 DETAIL_CLAIM_CHARS = 300
@@ -85,12 +89,22 @@ def _line(number: int, item: dict) -> str:
 def judge_claims(claims: list, bank: str, *, visitor_id: int | None = None,
                  allow_unsettled: bool = False) -> list[dict]:
     """The claims the bank does not back up, as `{"number", "section", "text", "problem", "reason"}` in claim
-    order (`number` counts from 1 over the claims sent). `claims` are `tailoring.claim_items` dicts or bare strings;
-    at most MAX_CLAIMS_SENT are sent. No call when there are no claims. Raises the service's errors like any other
-    call. `allow_unsettled` as in `normalize`."""
-    items = [i for i in (_item(c) for c in claims) if i][:MAX_CLAIMS_SENT]
-    if not items:
-        return []
+    order (`number` counts from 1 over every usable claim given). `claims` are `tailoring.claim_items` dicts or bare
+    strings; all of them are graded, in batches of at most MAX_CLAIMS_SENT (one call each). No call when there are no
+    claims. Raises the service's errors like any other call (a failed batch fails the whole judgment).
+    `allow_unsettled` as in `normalize`."""
+    items = [i for i in (_item(c) for c in claims) if i]
+    found: list[dict] = []
+    for start in range(0, len(items), MAX_CLAIMS_SENT):
+        batch = _judge_batch(items[start:start + MAX_CLAIMS_SENT], bank, visitor_id=visitor_id,
+                             allow_unsettled=allow_unsettled)
+        found += [{**f, "number": f["number"] + start} for f in batch]
+    return found
+
+
+def _judge_batch(items: list[dict], bank: str, *, visitor_id: int | None, allow_unsettled: bool) -> list[dict]:
+    """One judge call on one batch of claims, numbered from 1 within the batch (`normalize` maps the answer back to
+    these items; the caller shifts the numbers to the full list)."""
     listed = "\n".join(_line(n, item) for n, item in enumerate(items, 1))
     user = (
         "Grade each numbered claim in the résumé below against the experience record above it.\n"
@@ -172,17 +186,17 @@ def llm_judge() -> Check:
     the side being graded had. The claims are the output's `claim_items` (each with its place), or its plain
     `claims`.
 
-    On a dict output the check also records what it found under `output["judge"]`: `{"judged": <claims sent>,
-    "unsupported": [<findings>]}`, or None when the judge could not answer, so the report counts findings by
-    section without parsing the detail. A judge that can't answer (refused, over budget, an upstream error) fails
-    the check rather than passing it."""
+    On a dict output the check also records what it found under `output["judge"]`: `{"judged": <claims sent, every
+    batch>, "unsupported": [<findings>]}`, or None when the judge could not answer, so the report counts findings by
+    section without parsing the detail. Every claim is graded (`judge_claims` batches them). A judge that can't
+    answer any one batch (refused, over budget, an upstream error) fails the check rather than passing it."""
     from .graders import _claim_text
 
     def fn(output, source):
         items = output.get("claim_items") if isinstance(output, dict) else None
         if not isinstance(items, list):
             items = [c for c in _claim_text(output, False).split("\n") if c.strip()]
-        sent = [i for i in (_item(c) for c in items) if i][:MAX_CLAIMS_SENT]
+        sent = [i for i in (_item(c) for c in items) if i]
         record = isinstance(output, dict)
         allow = bool(output.get("bank_disagrees")) if record else False  # set by the runner from the case
         try:

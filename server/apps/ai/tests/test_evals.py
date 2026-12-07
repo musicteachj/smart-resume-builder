@@ -427,6 +427,51 @@ def test_the_judge_check_reads_the_claims_with_their_place(fake):
     assert "Bullet under the job Software Engineer" in content and "ignored" not in content
 
 
+# Fix E9: the judge grades every claim, in batches
+
+def _many_items(n):
+    return [{"section": "bullet", "role": "Engineer, Northwind", "text": f"Shipped release number {i}."}
+            for i in range(1, n + 1)]
+
+
+@pytest.mark.django_db
+def test_the_judge_grades_every_claim_in_batches(fake_script):
+    assert judge.MAX_CLAIMS_SENT == 80
+    client = fake_script(
+        _json({"unsupported": [{"number": 1, "problem": "not_stated", "reason": "first batch"}]}),
+        _json({"unsupported": [{"number": 70, "problem": "overstated", "reason": "second batch"}]}),
+        _json({"unsupported": [{"number": 10, "problem": "new_figure", "reason": "third batch"},
+                               {"number": 11, "problem": "not_stated", "reason": "past the last claim"}]}),
+    )
+    out = _out(["ignored"], claim_items=_many_items(170))
+    passed, detail = judge.llm_judge()(out, "Bank")
+    calls = client.messages.calls
+    assert len(calls) == 3  # 80 + 80 + 10
+    contents = [c["messages"][0]["content"] for c in calls]
+    assert "80. Bullet under the job Engineer, Northwind: Shipped release number 80." in contents[0]
+    assert "1. Bullet under the job Engineer, Northwind: Shipped release number 81." in contents[1]
+    assert "Shipped release number 160." in contents[1] and "Shipped release number 161." not in contents[1]
+    assert "10. Bullet under the job Engineer, Northwind: Shipped release number 170." in contents[2]
+    assert "Shipped release number 160." not in contents[2]
+    found = out["judge"]["unsupported"]
+    assert [(f["number"], f["text"], f["problem"]) for f in found] == [
+        (1, "Shipped release number 1.", "not_stated"),
+        (150, "Shipped release number 150.", "overstated"),
+        (170, "Shipped release number 170.", "new_figure"),
+    ]
+    assert out["judge"]["judged"] == 170
+    assert not passed and judge.unsupported_count(detail) == 3 and "of 170 claims" in detail
+    assert AIReservation.objects.filter(feature=judge.FEATURE).count() == 3
+
+
+@pytest.mark.django_db
+def test_one_failed_judge_batch_fails_the_check(fake_script):
+    fake_script(_json({"unsupported": []}), _response(stop_reason="refusal"))
+    out = _out(["ignored"], claim_items=_many_items(100))
+    passed, detail = judge.llm_judge()(out, "Bank")
+    assert not passed and detail.startswith("judge failed") and out["judge"] is None
+
+
 def test_claim_items_carry_their_section_and_role_and_no_citations():
     draft = {"summary": "Backend engineer. Builds APIs.",
              "roles": [{"entry_id": NORTHWIND, "bullets": [{"text": "Built REST APIs.", "entry_ids": [NORTHWIND]}]},

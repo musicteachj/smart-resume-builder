@@ -114,12 +114,17 @@ def _bounded(entries: list[dict], *, selected_ids: Iterable[str] | None = None,
     """The entries that fit in TAILOR_BANK_MAX_CHARS, in kind order (roles first, facts last; a stable sort, so the
     caller's order holds within a kind). A bank that fits is returned whole, so bounding twice changes nothing.
 
-    Past the limit, whole entries are dropped, a fact always together with its parent (one unit), in this order:
-    entries the select step did not choose (only when `selected_ids` is given and not empty), then parentless skills,
-    then the rest, each group from the end of the bank. A unit holding one of `keep_ids` (an entry added during this
-    run, that is an answer) is never dropped: it is placed first, and only an answer set larger than the limit by
-    itself could push the block past it. The first other unit that doesn't fit ends the list, so a lower group never
-    fills space a higher one lost. `_tagged` only ever shortens text, so measuring before it is an upper bound."""
+    Past the limit, whole units are dropped (a fact and its parent are one unit: a fact is never shown without it).
+    Units go in groups, in this order: units holding one of `keep_ids` (an entry the person's answers saved in this
+    run, `graph._answer_ids`), then the units the select step chose (all units when `selected_ids` is not given or
+    empty), then chosen parentless skills, then unchosen units, then unchosen parentless skills; within a group, in
+    bank order. A keep unit is never dropped by this bound (only an answer set larger than the limit by itself could
+    push the block past it); every call still cuts what it is given to the limit with no `keep_ids`, so nothing past
+    the limit is ever sent. In any other group, a unit that doesn't fit in what is left is skipped and the next one
+    tried, so one large unit can't empty the bank. A unit larger than the whole limit is not lost outright: once the
+    rest of its group is placed, its parent goes in with as many of its facts (in order) as still fit. Once a group
+    has dropped or cut anything, no lower group is added, so a lower group never fills space a higher one lost.
+    `_tagged` only ever shortens text, so measuring before it is an upper bound."""
     room = settings.TAILOR_BANK_MAX_CHARS - len(service._tagged("experience_bank", ""))
     order = sorted(entries, key=lambda e: _KIND_RANK.get(e.get("kind"), len(_KIND_RANK)))
     sizes = [len(_entry_text(e)) + len(_SEPARATOR) for e in order]  # a separator each: a little over, never under
@@ -149,13 +154,32 @@ def _bounded(entries: list[dict], *, selected_ids: Iterable[str] | None = None,
         unchosen = bool(chosen) and not members & chosen
         return (1 + 2 * unchosen + skill, h)
 
-    taken, used = set(), 0
+    groups: dict[int, list[int]] = {}
     for h in sorted(units, key=rank):
-        size = sum(sizes[i] for i in units[h])
-        if rank(h)[0] != 0 and used + size > room:
+        groups.setdefault(rank(h)[0], []).append(h)
+    taken: set[int] = set()
+    used = 0
+    for group in sorted(groups):
+        lost, oversized = False, []
+        for h in groups[group]:
+            size = sum(sizes[i] for i in units[h])
+            if group == 0 or used + size <= room:
+                taken.update(units[h])
+                used += size
+            elif size > room:
+                oversized.append(h)  # can never fit whole: cut it down once the rest of the group is in
+            else:
+                lost = True  # skipped; a smaller unit after it may still fit
+        for h in oversized:
+            lost = True
+            for i in [h] + [i for i in units[h] if i != h]:  # the parent first, then its facts in order
+                parent = index.get(order[i].get("parent_id")) if i != h else None
+                if used + sizes[i] > room or (parent is not None and parent not in taken):
+                    break
+                taken.add(i)
+                used += sizes[i]
+        if lost:
             break
-        taken.update(units[h])
-        used += size
     return [e for i, e in enumerate(order) if i in taken]
 
 

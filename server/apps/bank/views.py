@@ -65,12 +65,13 @@ class BankEntryViewSet(viewsets.ModelViewSet):
         )
 
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        check_guest_write(request.user)
         with transaction.atomic():
-            # Serialize concurrent creates so the cap can't be passed.
+            # Serialize concurrent creates and edits so the cap can't be passed, and so the parent rules (a parent
+            # exists, is the user's, and is never a fact) are checked and saved as one step, as in `update`.
             type(request.user).objects.select_for_update().get(pk=request.user.pk)
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            check_guest_write(request.user)
             existing = BankEntry.objects.filter(user=request.user)
             if existing.count() >= settings.BANK_MAX_ENTRIES:
                 return _full_response()
@@ -96,8 +97,11 @@ class BankEntryViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def perform_destroy(self, instance):
-        # Never blocked by the guest storage cap: deleting is how a guest frees space.
-        instance.delete()
+        # Never blocked by the guest storage cap: deleting is how a guest frees space. Takes the same user-row lock as
+        # create and update, so a parent can't be deleted between a create's parent check and its save.
+        with transaction.atomic():
+            type(self.request.user).objects.select_for_update().get(pk=self.request.user.pk)
+            instance.delete()
 
 
 @extend_schema(
@@ -138,9 +142,11 @@ def replace_from_resume(request):
     """Delete every bank entry, then copy a resume in (one transaction)."""
     body = ResumeIdSerializer(data=request.data, context={"request": request})
     body.is_valid(raise_exception=True)
-    check_guest_write(request.user)
     with transaction.atomic():
         type(request.user).objects.select_for_update().get(pk=request.user.pk)
         BankEntry.objects.filter(user=request.user).delete()
+        # The guest storage cap is checked after the delete, so a guest over it because of their bank can still
+        # replace the bank with a smaller one; a refusal rolls the delete back.
+        check_guest_write(request.user)
         created = _fill(request.user, body.validated_data["resume_id"])
     return Response(BankEntrySerializer(created, many=True).data, status=201)

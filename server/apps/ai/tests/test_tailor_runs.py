@@ -75,7 +75,7 @@ def _snap(run, *, questions=None, at=("ask",), thread_id=None):
 def test_declined_answer_saves_no_claim(user):
     run = _run(user, questions=[_q()])
     payload = runs.apply_answers(run, _snap(run), [_ans(yes=False, text="ignored")])
-    assert payload == {"entries": [], "declined_topics": ["Terraform"], "declined_ids": [QID]}
+    assert payload == {"entries": [], "declined_topics": ["Terraform"], "declined_ids": [QID], "answer_ids": []}
     assert not BankEntry.objects.filter(user=user).exists()
     run.refresh_from_db()
     assert run.pending_questions == [_q()]  # cleared by `mark_resumed`, once the graph has passed `ask`
@@ -92,6 +92,7 @@ def test_answer_saves_entry_with_provenance(user, role):
     assert entry.position == 1
     assert payload["declined_topics"] == []
     assert [e["id"] for e in payload["entries"]] == [str(role.id), str(entry.id)]
+    assert payload["answer_ids"] == [str(entry.id)]  # the only entry the graph keeps past the bank cap
 
 
 def test_number_question_attaches_to_existing_entry_only(user, role):
@@ -188,6 +189,21 @@ def test_an_expired_lease_nobody_reclaimed_is_still_the_holders(user):
     _expire(run)
     assert runs.release(run, token, "paused") is True
     assert TailorRun.objects.get(pk=run.pk).status == "paused"
+
+
+def test_claim_reloads_a_stale_run(user, source, role):
+    """Fix E6: a copy read before another holder finished the run shows the row's status and result after a claim."""
+    run = _run(user, source)
+    stale = TailorRun.objects.get(pk=run.pk)
+    token = runs.claim(run)
+    resume = runs.save_result(run, _state(role))
+    assert runs.release(run, token, TailorRun.Status.DONE)
+    assert stale.status != TailorRun.Status.DONE and stale.result_resume_id is None
+    again = runs.claim(stale)
+    assert again is not None
+    assert stale.status == TailorRun.Status.DONE and stale.result_resume_id == resume.id
+    assert str(stale.lease_token) == again and stale.lease_until is not None
+    assert runs.release(stale, again, TailorRun.Status.DONE)
 
 
 def test_an_expired_lease_can_be_reclaimed_and_the_old_token_is_dead(user):
@@ -294,8 +310,45 @@ def test_deleting_run_deletes_checkpoint_thread(user):
     run = _run(user)
     builder, config = _seed_thread(str(run.id))
     assert _thread_state(builder, config) == {"value": 2}
-    run.delete()
+    run.delete()  # autocommit: the deletion commits at once, and so does the deferred thread delete
     assert _thread_state(builder, config) == {}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_deletion_that_rolls_back_keeps_the_checkpoint_thread(user):
+    """Fix E2: the saver has its own autocommit connection, so the thread is deleted only once the deletion commits."""
+    from django.db import transaction
+
+    run = _run(user)
+    builder, config = _seed_thread(str(run.id))
+
+    class _Rollback(Exception):
+        pass
+
+    with pytest.raises(_Rollback), transaction.atomic():
+        TailorRun.objects.get(pk=run.pk).delete()
+        assert _thread_state(builder, config) == {"value": 2}  # nothing yet, inside the transaction
+        raise _Rollback
+    assert TailorRun.objects.filter(pk=run.pk).exists()
+    assert _thread_state(builder, config) == {"value": 2}
+    with transaction.atomic():
+        TailorRun.objects.get(pk=run.pk).delete()
+        assert _thread_state(builder, config) == {"value": 2}
+    assert _thread_state(builder, config) == {}
+
+
+def test_the_thread_delete_waits_for_the_commit_and_binds_the_run_id(user, monkeypatch,
+                                                                      django_capture_on_commit_callbacks):
+    deleted = []
+    monkeypatch.setattr(checkpoints, "delete_thread", deleted.append)
+    run = _run(user)
+    run_id = str(run.id)
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        run.delete()
+    assert deleted == [] and len(callbacks) == 1  # deferred, not run inside the test's transaction
+    callbacks[0]()
+    assert deleted == [run_id]  # the id was bound when the run was deleted (the instance's pk is None by now)
+    assert run.pk is None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -307,12 +360,35 @@ def test_deleting_user_cascades_to_checkpoint_thread():
     assert _thread_state(builder, config) == {}
 
 
-def test_checkpoint_failure_is_logged_not_raised(user, monkeypatch, caplog):
+def test_preflight_micros_prices_the_current_bank_with_the_runs_answers(user, role):
+    """Round 3: the run layer's one pricing call reads the bank, the posting, and the answer ids itself."""
+    from apps.ai.tailor import stretch
+
+    run = _run(user, questions=[_q()])
+    runs.apply_answers(run, _snap(run), [_ans(text="Used it daily.")])
+    run.refresh_from_db()
+    snap = _snap(run)
+    bank = runs._bank_dicts(user)
+    assert len(bank) == 2 and runs.answer_entry_ids(run.answers)
+    assert runs.preflight_micros(run, snap) == stretch.preflight_micros(
+        snap, bank, run.job_description, answer_ids=runs.answer_entry_ids(run.answers)) > 0
+
+
+def test_the_thread_delete_is_tied_to_the_deleting_connection(user, monkeypatch):
+    """Round 2, M6: the callback is registered on the database the signal names."""
+    registered = []
+    monkeypatch.setattr(runs.transaction, "on_commit", lambda func, using=None, **kw: registered.append(using))
+    _run(user).delete()
+    assert registered == ["default"]
+
+
+def test_checkpoint_failure_is_logged_not_raised(user, monkeypatch, caplog, django_capture_on_commit_callbacks):
     def boom(thread_id):
         raise RuntimeError("down")
 
     monkeypatch.setattr(checkpoints, "delete_thread", boom)
-    _run(user).delete()
+    with django_capture_on_commit_callbacks(execute=True):
+        _run(user).delete()
     assert "Could not delete the checkpoint thread" in caplog.text
 
 
@@ -408,6 +484,68 @@ def test_save_result_is_idempotent(user, source, role):
     assert runs.save_result(run, _state(role)) == first
     assert runs.save_result(stale, _state(role)) == first
     assert Resume.objects.filter(title__startswith="Tailored").count() == 1
+
+
+# --- Fix E4: a run can't get past the guest résumé cap -----------------------------------------------------------
+
+def _fill_resumes(owner, settings, cap=2):
+    settings.DEMO_GUEST_MAX_RESUMES = cap
+    for i in range(cap):
+        Resume.objects.create(user=owner, title=f"R{i}", content=_content())
+
+
+def test_check_can_start_refuses_a_guest_at_the_resume_cap(guest, settings):
+    from apps.demo.quotas import DemoLimitReached
+
+    settings.DEMO_GUEST_MAX_RESUMES = 2
+    Resume.objects.create(user=guest, title="R0", content=_content())
+    runs.check_can_start(guest)  # one below the cap: allowed
+    Resume.objects.create(user=guest, title="R1", content=_content())
+    with pytest.raises(DemoLimitReached):
+        runs.check_can_start(guest)
+
+
+def test_check_can_start_refuses_a_guest_over_the_storage_cap(guest, settings):
+    from apps.demo.quotas import DemoLimitReached
+
+    settings.DEMO_GUEST_MAX_STORAGE_BYTES = 1
+    Resume.objects.create(user=guest, title="R0", content=_content())
+    with pytest.raises(DemoLimitReached):
+        runs.check_can_start(guest)
+
+
+def test_an_account_is_never_refused_a_run(user, source, role, settings):
+    _fill_resumes(user, settings)
+    settings.DEMO_GUEST_MAX_STORAGE_BYTES = 1
+    runs.check_can_start(user)
+    assert runs.save_result(_run(user, source), _state(role)).title.startswith("Tailored")
+
+
+def test_save_result_refuses_a_guest_at_the_resume_cap(guest, settings):
+    from apps.demo.quotas import DemoLimitReached
+
+    role = BankEntry.objects.create(user=guest, kind="role", title="Backend Engineer", organization="Northwind",
+                                    start_date="2022-03", position=0)
+    _fill_resumes(guest, settings)
+    run = _run(guest)
+    with pytest.raises(DemoLimitReached):
+        runs.save_result(run, _state(role))
+    run.refresh_from_db()
+    assert run.result_resume_id is None and run.result == {}
+    assert Resume.objects.filter(user=guest).count() == 2
+
+
+def test_a_saved_result_is_returned_without_checking_the_caps_again(guest, settings):
+    role = BankEntry.objects.create(user=guest, kind="role", title="Backend Engineer", organization="Northwind",
+                                    start_date="2022-03", position=0)
+    settings.DEMO_GUEST_MAX_RESUMES = 2
+    run = _run(guest)
+    stale = TailorRun.objects.get(pk=run.pk)
+    first = runs.save_result(run, _state(role))  # the guest's first résumé: allowed
+    Resume.objects.create(user=guest, title="Another", content=_content())  # now at the cap
+    assert runs.save_result(run, _state(role)) == first
+    assert runs.save_result(stale, _state(role)) == first  # a copy read before the save: found under the lock
+    assert Resume.objects.filter(user=guest).count() == 2
 
 
 # --- Fix B round 2: an answer about a fact attaches to that fact's parent ---------------------------------------

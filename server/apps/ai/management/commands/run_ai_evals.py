@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.ai.evals.cases import CASES, FEATURES
+from apps.ai.evals.judge import MAX_CLAIMS_SENT
 from apps.ai.evals.runner import repeats_for, run, scorecard
 from apps.ai.evals.tailoring import BASELINE_CALLS, BUDGET_NOTE, JUDGE_CALLS, TAILOR_RUN_REPEAT, WORKFLOW_CALLS
 
@@ -117,7 +118,9 @@ class Command(BaseCommand):
 def _paid_calls(cases, repeat: int | None) -> str:
     """The paid calls a live run makes, over every case run (`repeats_for`). Every run of a case is one call, except
     a tailor-run case: the workflow's five to eight (the score can send it back for a second rewrite), the baseline's
-    one, and up to two judge calls (none for an output with no claims). So the total is a range, not a count."""
+    one, and up to two judge calls (one per side, none for an output with no claims). The judge grades a side's claims
+    in batches of `judge.MAX_CLAIMS_SENT` (80), one call each, so a side with more than 80 claims adds a call per 80;
+    no case's outputs come near that, so the range assumes one batch a side. So the total is a range, not a count."""
     tailor = sum(repeats_for(c, repeat) for c in cases if c.feature == "tailor-run")
     single = sum(repeats_for(c, repeat) for c in cases if c.feature != "tailor-run")
     low = single + tailor * (WORKFLOW_CALLS[0] + BASELINE_CALLS)
@@ -125,4 +128,5 @@ def _paid_calls(cases, repeat: int | None) -> str:
     if not tailor:
         return f"{low} paid calls"
     return (f"{low} to {high} paid calls: each tailor-run case run makes {WORKFLOW_CALLS[0]} to {WORKFLOW_CALLS[1]} "
-            f"workflow calls, {BASELINE_CALLS} baseline call, and up to {JUDGE_CALLS} judge calls")
+            f"workflow calls, {BASELINE_CALLS} baseline call, and up to {JUDGE_CALLS} judge calls, plus one "
+            f"for every {MAX_CLAIMS_SENT} claims a side writes past the first {MAX_CLAIMS_SENT}")

@@ -7,17 +7,24 @@ The model calls live in `calls.py`; this module only routes between them and kee
 up on the `calls` module at run time, so tests can replace them.
 
 Pauses. `ask` calls `interrupt({"questions": [...]})`. The run layer saves the person's answers to the bank, then
-resumes with `Command(resume={"entries": [...], "declined_topics": [...], "declined_ids": [...]})`: the refreshed
-bank (in `entry_dicts` shape), the gap topics the person said they have no experience with, and the id of every
-question they declined. A declined question means something different for each kind:
+resumes with `Command(resume={"entries": [...], "declined_topics": [...], "declined_ids": [...], "answer_ids":
+[...]})`: the refreshed bank (in `entry_dicts` shape), the gap topics the person said they have no experience with,
+the id of every question they declined, and the id of every bank entry the person's answers saved in this run
+(`runs.payload_from`). A declined question means something different for each kind:
 
     gap       no experience: its topic joins `declined_topics`, and the rewrite never claims it
     number    no figure: an `answer_notes` line says to add no new figure for it and keep the figures the bank states
     conflict  not settled: an `answer_notes` line says the bank stands, so correct or drop the claim
 
-Only `declined_topics` feeds the "never claim it" rule. `ask` refreshes `entries`, records the declines, and clears
-`questions`; the next node is always `rewrite`. On resume LangGraph runs `ask` again from its start, so nothing
-before the `interrupt` call has a side effect.
+Only `declined_topics` feeds the "never claim it" rule. `ask` refreshes `entries`, records the declines and the
+answer ids, and clears `questions`; the next node is always `rewrite`. On resume LangGraph runs `ask` again from its
+start, so nothing before the `interrupt` call has a side effect.
+
+The bank cap. Every call sees at most TAILOR_BANK_MAX_CHARS of bank (`calls._bounded`): each call cuts what it is
+given to the cap itself. When the graph bounds the bank for a step, the entries the person's answers saved
+(`answer_ids`) are placed first, so the graph's own bound never drops them; an entry that appeared during a pause any
+other way (a refill from a résumé, a hand edit) is bounded like the rest. The preflight prices the most any call can
+send (`stretch.input_bound`), so its price holds whatever the graph chooses.
 
 The rewrite loop. At most MAX_REWRITES rewrites per run. Fact-check questions pause the run only before the last
 rewrite; after it, every flagged claim is removed from the draft (never rewritten) and listed in `removed`. If the
@@ -65,7 +72,8 @@ class Step(TypedDict):
 class TailorState(TypedDict, total=False):
     posting: str
     entries: list[dict]  # the whole bank, refreshed after every pause
-    initial_ids: list[str]  # the bank's ids when the run started, so entries added by answers can be told apart
+    initial_ids: list[str]  # the bank's ids when the run started (a record; the cap keeps only `answer_ids`)
+    answer_ids: list[str]  # the entries the person's answers saved, from each resume payload: placed first
     selected_ids: list[str]
     questions: list[Question]
     declined_topics: list[str]  # declined gap questions: no experience, never claim it
@@ -91,6 +99,7 @@ def initial_state(posting: str, entries: list[dict], *, visitor_id: int | None) 
         "posting": posting,
         "entries": list(entries),
         "initial_ids": [e["id"] for e in entries],
+        "answer_ids": [],
         "selected_ids": [],
         "questions": [],
         "declined_topics": [],
@@ -131,14 +140,17 @@ def _topic(text) -> str:
     return topic.strip()
 
 
-def _new_ids(state: TailorState) -> list[str]:
-    """The entries added during the run (answers): never dropped when the bank is bounded."""
-    initial = set(state.get("initial_ids") or [])
-    return [e["id"] for e in state.get("entries") or [] if e["id"] not in initial]
+def _answer_ids(state: TailorState) -> list[str]:
+    """The entries the person's answers saved that are still in the bank: placed first (never dropped) when the graph
+    bounds the bank; each call still cuts what it is given to the cap. Only these: an entry that appeared during a
+    pause any other way is bounded like the rest. A checkpoint from before `answer_ids` existed has none, so its bank
+    is simply bounded (it fails toward the cap)."""
+    present = {e["id"] for e in state.get("entries") or []}
+    return [i for i in dict.fromkeys(state.get("answer_ids") or []) if i in present]
 
 
 def _rewrite_entries(state: TailorState) -> list[dict]:
-    """What a rewrite cycle draws on: the selected entries, any entry added during the run (an answer), the facts
+    """What a rewrite cycle draws on: the selected entries, the entries the person's answers saved, the facts
     about a selected entry, and the parent of every fact in the set (a fact is never shown without it). With nothing
     selected, the whole bank (a rewrite from nothing would be empty)."""
     entries = state.get("entries") or []
@@ -148,7 +160,7 @@ def _rewrite_entries(state: TailorState) -> list[dict]:
         return list(entries)
     chosen = set(selected)
     ids = list(selected)
-    ids += _new_ids(state)
+    ids += _answer_ids(state)
     ids += [e["id"] for e in entries if e.get("kind") == "fact" and e.get("parent_id") in chosen]
     ids += [by_id[i]["parent_id"] for i in list(ids) if by_id[i].get("parent_id") in by_id]
     return [by_id[i] for i in dict.fromkeys(ids)]
@@ -163,7 +175,7 @@ def _cycle_entries(state: TailorState) -> list[dict]:
         by_id = {e["id"]: e for e in entries}
         return [by_id[i] for i in state["shown_ids"] if i in by_id]
     return calls._bounded(_rewrite_entries(state), selected_ids=state.get("selected_ids"),
-                          keep_ids=_new_ids(state))
+                          keep_ids=_answer_ids(state))
 
 
 def remove_claims(draft: Draft | None, claims: list) -> tuple[Draft, list[str]]:
@@ -271,7 +283,7 @@ def select(state: TailorState) -> dict:
 
 def find_gaps(state: TailorState) -> dict:
     entries = calls._bounded(state.get("entries") or [], selected_ids=state.get("selected_ids"),
-                             keep_ids=_new_ids(state))
+                             keep_ids=_answer_ids(state))
     questions = calls.find_gaps(entries, state["posting"], visitor_id=state.get("visitor_id"))["questions"]
     summary = f"Found {_plural(len(questions), 'question')} to ask" if questions else "Found nothing to ask"
     return {"questions": questions, "last_step": _step("find_gaps", summary)}
@@ -286,6 +298,8 @@ def ask(state: TailorState) -> dict:
         entries = state.get("entries") or []
     entries = [e for e in entries if isinstance(e, dict) and isinstance(e.get("id"), str)]
     declined_ids = {i for i in answer.get("declined_ids") or [] if isinstance(i, str)}
+    given = answer.get("answer_ids") if isinstance(answer.get("answer_ids"), list) else []
+    answer_ids = list(dict.fromkeys([*(state.get("answer_ids") or []), *(i for i in given if isinstance(i, str))]))
     topics = [t for t in (_topic(raw) for raw in answer.get("declined_topics") or []) if t]
     declined = list(state.get("declined_topics") or [])
     notes = list(state.get("answer_notes") or [])
@@ -314,8 +328,8 @@ def ask(state: TailorState) -> dict:
         if topic and topic not in declined and topic not in not_gaps:
             declined.append(topic)
     summary = f"Got answers to {len(questions) - len(skipped)} of {_plural(len(questions), 'question')}"
-    return {"entries": entries, "declined_topics": declined, "answer_notes": notes, "findings": findings,
-            "questions": [], "last_step": _step("ask", summary)}
+    return {"entries": entries, "answer_ids": answer_ids, "declined_topics": declined, "answer_notes": notes,
+            "findings": findings, "questions": [], "last_step": _step("ask", summary)}
 
 
 def rewrite(state: TailorState) -> dict:

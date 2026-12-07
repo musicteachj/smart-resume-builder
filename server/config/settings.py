@@ -503,10 +503,11 @@ TAILOR_MAX_TOKENS = {
 TAILOR_EFFORT = {
     step: _env_effort(f"TAILOR_EFFORT_{step.upper()}", effort) for step, (_tokens, effort) in _TAILOR_STEPS.items()
 }
-# The most bank text sent in one call, in characters: whole entries are dropped from the end past it. 12000 (James,
-# 2026-12-07) keeps the whole-run worst-case reservation for a bank at the cap near $0.45 (`tailor.stretch`, priced
-# from the start of a run: about $0.46 with a 2,000-character posting, $0.52 with the longest); 24000 put it near
-# $0.75.
+# The most bank text sent in one call, in characters: whole entries are dropped past it (`tailor.calls._bounded`).
+# 12000 (James, 2026-12-07) keeps the whole-run worst-case reservation for a bank at the cap near $0.45
+# (`tailor.stretch`, priced from the start of a run: about $0.46 with a 2,000-character posting, $0.52 with the
+# longest; a bank well past the cap prices about $0.03 more, $0.49 to $0.55, because the preflight then counts the
+# cap's most expensive characters); 24000 put it near $0.75.
 TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
 
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs

@@ -11,9 +11,10 @@ to the end of the run: the worst case is the longest path the graph can take fro
 What the run layer (the streaming endpoints) must do to keep it (the full contract is in `runs.py`'s docstring):
 
 - Preflight once per request, before it starts, resumes, or continues the graph: `ledger.preflight` with
-  `cost_of(stretch_from(snapshot), input_bound(...))`, where `snapshot` is the graph's own state read while holding
-  the lease (`stretch_from` also covers a new run, which has no checkpoint, and a worker that died between saving a
-  node's writes and its checkpoint). A refusal answers the normal friendly 429 and nothing runs.
+  `runs.preflight_micros(run, snapshot)` (which calls `preflight_micros` here), where `snapshot` is the graph's own
+  state read while holding the lease (`stretch_from` also covers a new run, which has no checkpoint, and a worker
+  that died between saving a node's writes and its checkpoint). A refusal answers the normal friendly 429 and
+  nothing runs.
 - Never stop a stream at `find_gaps` or `fact_check` when they ask nothing (the graph has no `interrupt_after`, and the
   run layer must not add one or split the stream there). So a refusal can only come before a stretch starts, never
   after the visitor answered and before the next pause.
@@ -29,6 +30,7 @@ the workflow), the step's model, and its full `TAILOR_MAX_TOKENS` reply.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Sequence
 
 from django.conf import settings
@@ -53,6 +55,13 @@ _SCHEMAS = (schemas.SELECT_SCHEMA, schemas.GAPS_SCHEMA, schemas.REWRITE_SCHEMA, 
 _NOTES_ALLOWANCE = calls._NOTE_CHARS * (calls.MAX_FINDINGS + calls.MAX_ADVICE + 2 * calls.MAX_QUESTIONS)
 # The step's own instruction line and tag names, measured generously.
 _INSTRUCTION_ALLOWANCE = 500
+# Bytes of draft room per token of the rewrite's reply cap (see `input_bound`). An estimate, not a bound: a rendered
+# draft usually runs about three to four bytes per token (prose, line labels, UUID citations). A draft that lists many
+# roles with few bullets each can run past it, since each role's heading in the fact-check and score copies is bank
+# text (title, employer, place, dates) that the reply never wrote. That can only make one call reserve more than its
+# share of the preflight: every call still reserves its own worst case in `service._call` before it is sent, so the
+# dollar caps hold; what is at risk is only the promise that a run passing the preflight is never stranded mid-way.
+_DRAFT_BYTES_PER_TOKEN = 4
 # LangGraph's name for the node before `select` (a run that stopped before its first step).
 _START_NODE = "__start__"
 _NODES = frozenset({_START_NODE, "select", "find_gaps", "ask", "rewrite", "fact_check", "score", "finish"})
@@ -156,42 +165,100 @@ def cost_micros(next_node: str | Sequence[str], rewrites: int, bound_tokens: int
     return cost_of(steps(next_node, rewrites), bound_tokens)
 
 
-def input_bound(entries: list[dict], posting: str) -> int:
+def preflight_micros(snapshot, bank: list[dict], posting: str, *, answer_ids: Sequence[str] = ()) -> int:
+    """What the run layer preflights before it starts, resumes, or continues a run: the stretch from `snapshot`
+    (`stretch_from`) priced with `input_bound` on the bank the graph will use. The one place this is decided, so a
+    view can't price the wrong bank.
+
+    `bank` is the current bank (`entry_dicts` shape). A stretch that starts at `ask` is resumed with a payload that
+    carries the current bank, so the graph uses `bank`. Any other stretch (a new run aside) continues with the bank
+    saved in the checkpoint's state (`snapshot.values["entries"]`, the bank as of the last pause or the start), which
+    may be larger than the current one if the person deleted entries since: it is priced on whichever of the two
+    gives the larger bound. `answer_ids` as in `input_bound`."""
+    planned = stretch_from(snapshot)
+    if not planned:
+        return 0
+    bound = input_bound(bank, posting, answer_ids=answer_ids)
+    values = snapshot.values if isinstance(getattr(snapshot, "values", None), dict) else {}
+    saved = values.get("entries")
+    if tuple(getattr(snapshot, "next", ()) or ()) != ("ask",) and isinstance(saved, list) and saved:
+        bound = max(bound, input_bound(saved, posting, answer_ids=answer_ids))
+    return cost_of(planned, bound)
+
+
+def _json_size(text: str) -> int:
+    """The bytes `text` takes inside the JSON body `pricing.input_token_bound` measures (escapes included)."""
+    return len(json.dumps(text, ensure_ascii=False).encode()) - 2
+
+
+def bank_ceiling(entries: list[dict]) -> int:
+    """The most bytes (as `pricing.input_token_bound` counts them) any bank block a call can send from `entries` takes,
+    whatever the select step chose and in whatever order the graph bounds them.
+
+    Every call cuts what it is given with `calls._bounded` (no keep ids), so a block it sends is at most
+    TAILOR_BANK_MAX_CHARS characters, all of them characters of the entries' own text, the separators between them,
+    and the tag around them. So it is never larger than the TAILOR_BANK_MAX_CHARS most expensive of those characters
+    (each costed as it is escaped in JSON; a "<" as the three-byte "‹" `service._tagged` may turn it into), and never
+    larger than all of them. Order-independent, so it holds for every subset the graph can choose."""
+    sep = calls._SEPARATOR * max(len(entries) - 1, 0)
+    chars = Counter("".join(calls._entry_text(e) for e in entries) + sep + calls._render([]))
+    left, total = settings.TAILOR_BANK_MAX_CHARS, 0
+    for cost, count in sorted(((max(_json_size(c), 3 if c == "<" else 0), n) for c, n in chars.items()),
+                              reverse=True):
+        take = min(count, left)
+        total, left = total + cost * take, left - take
+        if not left:
+            break
+    return total
+
+
+def input_bound(entries: list[dict], posting: str, *, answer_ids: Sequence[str] = ()) -> int:
     """One input-token bound for every call in a run, from `pricing.input_token_bound` on a request at least as large
     as the largest of the five: the longest system prompt, the bank block as the calls send it, the posting, an
     allowance for the step's own text and today's date, room for the draft or the rewrite notes (no call carries
     both), and the largest output schema.
 
-    Why the draft's room is enough. The room is the larger of the bank block's size and the notes allowance, in
-    bytes. It is not true that a draft is no bigger than the bank: a small bank can be written up as many bullets and
-    skills, each with UUID citations, so the draft can outgrow its bank block. The bound holds because it is counted
-    in UTF-8 bytes, and a token is never shorter than one byte (in practice bytes overstate tokens three to four
-    times): the draft is the rewrite's reply, re-rendered, so it has about as many tokens as that reply, at most
-    `TAILOR_MAX_TOKENS["rewrite"]` (3000 by default), while the room is at least the notes allowance (12500 bytes, so
-    at least 12500 tokens of room). The role headings and line labels the rendering adds are bank text and short
-    tags, covered by the same byte-for-token slack in the rest of the request. Raising the rewrite cap far past the
-    notes allowance would need a bigger room.
+    The bank term is the larger of two sizes. `bank_ceiling(entries)`: the most any call can send, whatever the select
+    step chose (the graph bounds the selected entries first, so its set can be larger than the whole bank cut in bank
+    order; the ceiling doesn't depend on that order). And the bank cut as the graph cuts it after a pause, with
+    `answer_ids` (the entries the person's answers saved, `runs.answer_entry_ids(run.answers)`, the same ids the
+    resume payload carries) placed first: that set is never dropped by the graph's own bound, so if the answers alone
+    pass the limit it can be larger (each call still cuts it to the limit, so this only over-prices).
+
+    Units. Everything here is measured in bytes as `pricing.input_token_bound` counts them (UTF-8, after JSON
+    escapes), and it counts each byte as one token (a token is never shorter than one byte; in practice bytes overstate
+    tokens three to four times). So N bytes of room price N tokens, and a draft of N tokens is at least N bytes.
+
+    Why the draft's room is enough. The room is the largest of the bank term, the notes allowance (12500 bytes), and
+    `_DRAFT_BYTES_PER_TOKEN` (4) bytes per token of `TAILOR_MAX_TOKENS["rewrite"]` (3000 by default, so 12000
+    bytes). It is not true that a draft is no bigger than the bank: a small bank can be written up as many bullets
+    and skills, each with UUID citations, so the draft can outgrow its bank block. The draft is the rewrite's reply,
+    re-rendered, so it has about as many tokens as that reply, at most the rewrite cap; the room holds four bytes
+    (four tokens of price) for each of those tokens, for any configured cap. Four bytes per token is an estimate,
+    not a bound (see `_DRAFT_BYTES_PER_TOKEN` for the case that can pass it and why the dollar caps hold anyway).
 
     What the preflight prices against what each call reserves. `service._call` reserves every call from the exact
-    request, also counted in bytes (`pricing.input_token_bound`). A fact-check's draft is rendered with line labels
-    and UUID citations, which cost more bytes per token than prose, so a draft at the rewrite cap can approach the
-    draft room in bytes, and one fact-check's own reservation can then come close to (or, in an extreme case, pass)
-    its share of this price. The whole-stretch price stays covered: the calls before it in the stretch have already
-    settled at their real cost, far below their priced share (in the live eval run a workflow run settled at a fifth
-    to an eighth of what it reserved: p50 $0.02 against $0.17), so the room the preflight confirmed still holds the
-    rest."""
-    shown = calls._bounded(entries)
-    room = max(len(calls._render(shown).encode()), _NOTES_ALLOWANCE)
+    request, also counted in bytes (`pricing.input_token_bound`), before it is sent; that reservation is what keeps
+    the dollar caps, and it never depends on this estimate. The bank term here is a true ceiling. The draft room is
+    the estimate: a draft past four bytes per token can make one fact-check or score reserve more than its share of
+    this price. Then only the promise that a run passing the preflight finishes without a budget refusal is at risk,
+    and the calls before it in the stretch have usually settled far below their share (in the live eval run a
+    workflow run settled at a fifth to an eighth of what it reserved: p50 $0.02 against $0.17)."""
+    kept = calls._render(calls._bounded(entries, keep_ids=answer_ids))
+    bank = max(_json_size(kept), bank_ceiling(entries))
+    room = max(bank, _NOTES_ALLOWANCE, _DRAFT_BYTES_PER_TOKEN * settings.TAILOR_MAX_TOKENS["rewrite"])
     rest = "\n\n".join([
         "x" * _INSTRUCTION_ALLOWANCE,
         service._today_line(),
-        service._tagged("job_description", posting),
+        calls._posting(posting),  # as the calls send it (an id marker defused into a longer character)
         service._tagged("draft", "x" * room),
     ])
+    content = calls._content([], rest)
+    content[0] = {**content[0], "text": "x" * bank}  # the bank block's place, at its most (one byte per "x")
     effort = max(settings.TAILOR_EFFORT.values(), key=len)
     schema = max(_SCHEMAS, key=lambda s: len(json.dumps(s, ensure_ascii=False).encode()))
     return input_token_bound(
         system=max(_SYSTEMS, key=lambda s: len(s.encode())),
-        messages=[{"role": "user", "content": calls._content(shown, rest)}],
+        messages=[{"role": "user", "content": content}],
         output_config={"effort": effort, **service._json_format(schema)},
     )

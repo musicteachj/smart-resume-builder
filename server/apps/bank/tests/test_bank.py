@@ -234,3 +234,37 @@ def test_patch_role_with_fact_child_into_fact_is_refused(auth_client, user, make
     assert r.status_code == 400
     role.refresh_from_db()
     assert role.kind == "role"
+
+
+def test_create_validates_the_parent_after_locking_the_user_row(auth_client, user, make_entry):
+    """Fix E3: the parent is looked up (and its rules checked) only once the user row is locked, as in `update`, so a
+    concurrent edit can't turn the parent into a fact between the check and the save."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    role = make_entry(user)
+    with CaptureQueriesContext(connection) as ctx:
+        r = auth_client.post(ENTRIES, {"kind": "fact", "title": "f", "parent": str(role.id)}, format="json")
+    assert r.status_code == 201
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    lock = next(i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and "accounts_user" in sql)
+    lookups = [i for i, sql in enumerate(sqls)
+               if 'FROM "bank_bankentry"' in sql and role.id.hex in sql.replace("-", "")]
+    assert lookups and lock < min(lookups), sqls
+
+
+def test_delete_takes_the_user_row_lock_and_works_over_the_storage_cap(guest, guest_client, make_entry, settings):
+    """Round 2, M4: a delete takes the same user-row lock as create and update (so a parent can't vanish between a
+    create's check and its save), and a guest over the storage cap can still delete."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    e = make_entry(guest, detail="d" * 900)
+    settings.DEMO_GUEST_MAX_STORAGE_BYTES = 1
+    with CaptureQueriesContext(connection) as ctx:
+        assert guest_client.delete(f"{ENTRIES}/{e.id}").status_code == 204
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    lock = next(i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and "accounts_user" in sql)
+    delete = next(i for i, sql in enumerate(sqls) if sql.startswith('DELETE FROM "bank_bankentry"'))
+    assert lock < delete
+    assert not BankEntry.objects.filter(pk=e.pk).exists()

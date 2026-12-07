@@ -12,7 +12,8 @@ from rest_framework import status
 from rest_framework.exceptions import APIException
 
 STORAGE_COPY = (
-    "This demo has reached its storage limit. Delete a resume or some saved versions to keep editing."
+    "This demo has reached its storage limit. Delete a resume, some saved versions, or some experience bank entries "
+    "to keep editing."
 )
 CONTENT_COPY = "This resume is larger than the demo allows. Remove some text to keep saving."
 
@@ -32,13 +33,21 @@ class DemoLimitReached(APIException):
 
 
 def guest_storage_bytes(user_id: int) -> int:
-    """Bytes of résumé and version `content` plus cover letter text one user stores."""
+    """Bytes of résumé and version `content`, cover letter text, and experience bank entries one user stores.
+
+    A bank entry counts every column that holds its text: title, organization, location, the two dates, bullets,
+    technologies (`tags`), detail, and the source note (which an answer fills with the job title and the question).
+    """
     sql = """
         SELECT
           COALESCE((SELECT SUM(pg_column_size(content)) FROM resumes_resume WHERE user_id = %(u)s), 0)
         + COALESCE((SELECT SUM(pg_column_size(content)) FROM resumes_resumeversion WHERE user_id = %(u)s), 0)
         + COALESCE((SELECT SUM(pg_column_size(body) + pg_column_size(job_description))
                     FROM resumes_coverletter WHERE user_id = %(u)s), 0)
+        + COALESCE((SELECT SUM(pg_column_size(title) + pg_column_size(organization) + pg_column_size(location)
+                               + pg_column_size(start_date) + pg_column_size(end_date) + pg_column_size(bullets)
+                               + pg_column_size(tags) + pg_column_size(detail) + pg_column_size(source_note))
+                    FROM bank_bankentry WHERE user_id = %(u)s), 0)
     """
     with connection.cursor() as cursor:
         cursor.execute(sql, {"u": user_id})
