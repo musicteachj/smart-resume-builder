@@ -295,6 +295,9 @@ REST_FRAMEWORK = {
         # Session refresh, keyed by IP: every page load refreshes, so it gets more room than login.
         "refresh": "60/min",
         "ai-burst": "20/hour",
+        # Answering or continuing a tailoring run, per user: not counted as AI uses, and kept out of "ai-burst" so
+        # reconnecting a dropped stream never trips it.
+        "tailor-continue": "60/hour",
         "writes": "120/min",
         # Password-reset email requests, keyed by IP: limits reset-email spam.
         "password-reset": "5/hour",
@@ -335,6 +338,14 @@ SPECTACULAR_SETTINGS = {
         "ResumeVersionKindEnum": "apps.resumes.models.ResumeVersion.Kind",
         "BankEntryKindEnum": "apps.bank.models.BankEntry.Kind",
         "BankEntrySourceEnum": "apps.bank.models.BankEntry.Source",
+        "TailorRunStatusEnum": "apps.ai.models.TailorRun.Status",
+        "TailorFindingProblemEnum": ["untraceable", "conflict"],
+        # The `event` names of the tailoring stream's events (`apps/ai/tailor/serializers.py`).
+        "TailorRunEventName": ["run"],
+        "TailorStepEventName": ["step"],
+        "TailorQuestionsEventName": ["questions"],
+        "TailorResultEventName": ["result"],
+        "TailorErrorEventName": ["error"],
     },
 }
 

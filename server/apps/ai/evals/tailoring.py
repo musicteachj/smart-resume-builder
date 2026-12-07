@@ -158,7 +158,7 @@ def _match(question: dict, answers: dict) -> str | None:
 
 
 def in_bank_order(entries: list[dict]) -> list[dict]:
-    """The entries in the order the bank hands them to a run (`runs._bank_dicts`): by kind, then as listed (the
+    """The entries in the order the bank hands them to a run (`runs.bank_entries`): by kind, then as listed (the
     case's order stands in for `position`, and an answer is always the newest entry)."""
     return sorted(entries, key=lambda e: _KIND_RANK.get(e.get("kind"), len(_KIND_RANK)))
 

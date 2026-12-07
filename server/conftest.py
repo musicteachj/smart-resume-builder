@@ -31,6 +31,7 @@ def _disable_throttling(monkeypatch):
             "auth": None,
             "refresh": None,
             "ai-burst": None,
+            "tailor-continue": None,
             "writes": None,
             "password-reset": None,
             "demo-start-hour": None,

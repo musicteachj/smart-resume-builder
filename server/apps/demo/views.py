@@ -26,6 +26,7 @@ from apps.resumes.models import Resume
 from . import turnstile
 from .messages import start_refusal
 from .sample import SAMPLE_CONTENT, SAMPLE_TITLE
+from .sample_tailoring import SAMPLE_JOB_POSTING, seed_bank
 from .serializers import DemoStatusSerializer, GuestStartRequestSerializer, GuestStartResponseSerializer
 from .throttles import DemoStartDayThrottle, DemoStartHourThrottle
 
@@ -52,6 +53,7 @@ def _status() -> dict:
     return {
         "demo_mode": settings.DEMO_MODE,
         "turnstile_site_key": settings.TURNSTILE_SITE_KEY,
+        "sample_job_posting": SAMPLE_JOB_POSTING,
         "ai_available": ai_reason == "ok",
         "ai_reason": ai_reason,
         "guest_start_available": (
@@ -137,6 +139,7 @@ class DemoStartView(APIView):
                 template="classic",
                 content=copy.deepcopy(SAMPLE_CONTENT),
             )
+            seed_bank(guest, resume)
             refresh = issue_refresh(guest)
         logger.info("Demo guest started: guest=%s", guest.pk)
         response = Response(

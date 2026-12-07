@@ -148,6 +148,10 @@ def test_the_storage_message_names_the_bank():
     assert "experience bank entries" in STORAGE_COPY and chr(0x2014) not in STORAGE_COPY
 
 
+def test_the_storage_message_says_tailoring_runs_count():
+    assert "tailoring runs" in STORAGE_COPY
+
+
 def test_a_guest_over_the_cap_because_of_the_bank_can_replace_it_with_a_smaller_one(guest_client, guest, settings):
     """Round 2, M5: replace checks storage after its delete, in the same transaction."""
     from apps.bank.models import BankEntry

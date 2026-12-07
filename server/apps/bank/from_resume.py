@@ -1,5 +1,7 @@
 """Copy a resume into bank entries. Plain mapping, no AI."""
 
+from django.conf import settings
+
 from apps.resumes.models import Resume
 
 from .models import BankEntry
@@ -65,3 +67,10 @@ def entries_from_resume(resume: Resume) -> list[BankEntry]:
     for i, entry in enumerate(entries):
         entry.position = i
     return entries
+
+
+def fill(user, resume: Resume) -> list[BankEntry]:
+    """Save `resume`'s entries into the user's bank, as many as BANK_MAX_ENTRIES leaves room for. The caller holds
+    the user's row lock (`select_for_update`), as the bank API does for every write."""
+    room = max(settings.BANK_MAX_ENTRIES - BankEntry.objects.filter(user=user).count(), 0)
+    return BankEntry.objects.bulk_create(entries_from_resume(resume)[:room])

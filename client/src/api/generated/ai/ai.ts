@@ -6,13 +6,22 @@
  * OpenAPI spec version: 1.0.0
  */
 import {
-  useMutation
+  useMutation,
+  useQuery
 } from '@tanstack/react-query';
 import type {
+  DataTag,
+  DefinedInitialDataOptions,
+  DefinedUseQueryResult,
   MutationFunction,
   QueryClient,
+  QueryFunction,
+  QueryKey,
+  UndefinedInitialDataOptions,
   UseMutationOptions,
-  UseMutationResult
+  UseMutationResult,
+  UseQueryOptions,
+  UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
@@ -26,8 +35,16 @@ import type {
   ImproveBulletResponse,
   ParseResumeRequest,
   ParseResumeResponse,
+  TailorAnswers,
+  TailorError,
   TailorJDRequest,
-  TailorJDResponse
+  TailorJDResponse,
+  TailorLimitError,
+  TailorRun,
+  TailorRunAnswers400,
+  TailorRunStart,
+  TailorRunStart400,
+  TailorStreamEvent
 } from '../model';
 
 import { customAxios } from '../../axios';
@@ -36,6 +53,21 @@ import { customAxios } from '../../axios';
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
+
+const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
+  const result = { queryKey } as T & { queryKey: K };
+  for (const key of Object.keys(query)) {
+    // The explicit queryKey always wins, matching the previous
+    // `{ ...query, queryKey }` spread where it was set last.
+    if (key === 'queryKey') continue;
+    Object.defineProperty(result, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => (query as Record<string, unknown>)[key],
+    });
+  }
+  return result;
+};
 
 /**
  * Base for AI endpoints: auth required + a per-user burst throttle (complements
@@ -426,4 +458,284 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getTailorJdMutationOptions(options), queryClient);
+    }
+    /**
+ * Start a tailoring run on the experience bank (filled from the résumé when empty) and stream it to its first pause or its end. Counts as one AI use. A refusal before the stream opens is a JSON error.
+ */
+export const tailorRunStart = (
+    tailorRunStartBody: TailorRunStart,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TailorStreamEvent>(
+      {url: `/api/ai/tailor-runs`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: tailorRunStartBody, signal
+    },
+      options);
+    }
+
+
+
+
+export const getTailorRunStartMutationKey = () => ['tailorRunStart'] as const;
+
+export const getTailorRunStartMutationOptions = <TError = TailorRunStart400 | TailorError | TailorLimitError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunStart>>, TError,TailorRunStartMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof tailorRunStart>>, TError,TailorRunStartMutationVariables, TContext> => {
+
+const mutationKey = getTailorRunStartMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tailorRunStart>>, TailorRunStartMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  tailorRunStart(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TailorRunStartMutationResult = NonNullable<Awaited<ReturnType<typeof tailorRunStart>>>
+    export type TailorRunStartMutationBody = TailorRunStart
+    export type TailorRunStartMutationError = TailorRunStart400 | TailorError | TailorLimitError
+    export type TailorRunStartMutationVariables = {data: TailorRunStart}
+
+    export const useTailorRunStart = <TError = TailorRunStart400 | TailorError | TailorLimitError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunStart>>, TError,TailorRunStartMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof tailorRunStart>>,
+        TError,
+        TailorRunStartMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTailorRunStartMutationOptions(options), queryClient);
+    }
+    /**
+ * A tailoring run's status, steps, pending questions, and result.
+ */
+export const tailorRunRetrieve = (
+    runId: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TailorRun>(
+      {url: `/api/ai/tailor-runs/${runId}`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getTailorRunRetrieveQueryKey = (runId: string,) => {
+    return [
+    `/api/ai/tailor-runs/${runId}`
+    ] as const;
+    }
+
+
+export const getTailorRunRetrieveQueryOptions = <TData = Awaited<ReturnType<typeof tailorRunRetrieve>>, TError = void>(runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTailorRunRetrieveQueryKey(runId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof tailorRunRetrieve>>> = ({ signal }) => tailorRunRetrieve(runId, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: runId !== null && runId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TailorRunRetrieveQueryResult = NonNullable<Awaited<ReturnType<typeof tailorRunRetrieve>>>
+export type TailorRunRetrieveQueryError = void
+
+
+export function useTailorRunRetrieve<TData = Awaited<ReturnType<typeof tailorRunRetrieve>>, TError = void>(
+ runId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tailorRunRetrieve>>,
+          TError,
+          Awaited<ReturnType<typeof tailorRunRetrieve>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTailorRunRetrieve<TData = Awaited<ReturnType<typeof tailorRunRetrieve>>, TError = void>(
+ runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tailorRunRetrieve>>,
+          TError,
+          Awaited<ReturnType<typeof tailorRunRetrieve>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTailorRunRetrieve<TData = Awaited<ReturnType<typeof tailorRunRetrieve>>, TError = void>(
+ runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useTailorRunRetrieve<TData = Awaited<ReturnType<typeof tailorRunRetrieve>>, TError = void>(
+ runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tailorRunRetrieve>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTailorRunRetrieveQueryOptions(runId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+/**
+ * Answer every question the run is waiting on (a declined one included), save the answers to the bank, and stream the run to its next pause or its end. Not counted as an AI use.
+ */
+export const tailorRunAnswers = (
+    runId: string,
+    tailorAnswers: TailorAnswers,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TailorStreamEvent>(
+      {url: `/api/ai/tailor-runs/${runId}/answers`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: tailorAnswers, signal
+    },
+      options);
+    }
+
+
+
+
+export const getTailorRunAnswersMutationKey = () => ['tailorRunAnswers'] as const;
+
+export const getTailorRunAnswersMutationOptions = <TError = TailorRunAnswers400 | void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunAnswers>>, TError,TailorRunAnswersMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof tailorRunAnswers>>, TError,TailorRunAnswersMutationVariables, TContext> => {
+
+const mutationKey = getTailorRunAnswersMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tailorRunAnswers>>, TailorRunAnswersMutationVariables> = (props) => {
+          const {runId,data} = props ?? {};
+
+          return  tailorRunAnswers(runId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TailorRunAnswersMutationResult = NonNullable<Awaited<ReturnType<typeof tailorRunAnswers>>>
+    export type TailorRunAnswersMutationBody = TailorAnswers
+    export type TailorRunAnswersMutationError = TailorRunAnswers400 | void | TailorError
+    export type TailorRunAnswersMutationVariables = {runId: string;data: TailorAnswers}
+
+    export const useTailorRunAnswers = <TError = TailorRunAnswers400 | void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunAnswers>>, TError,TailorRunAnswersMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof tailorRunAnswers>>,
+        TError,
+        TailorRunAnswersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTailorRunAnswersMutationOptions(options), queryClient);
+    }
+    /**
+ * Pick a run up again after a dropped stream, a budget refusal, or a failed step, and stream it to its next pause or its end. A run waiting for answers streams its questions; a finished run, its result. Not counted as an AI use.
+ */
+export const tailorRunContinue = (
+    runId: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TailorStreamEvent>(
+      {url: `/api/ai/tailor-runs/${runId}/continue`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getTailorRunContinueMutationKey = () => ['tailorRunContinue'] as const;
+
+export const getTailorRunContinueMutationOptions = <TError = void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext> => {
+
+const mutationKey = getTailorRunContinueMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tailorRunContinue>>, TailorRunContinueMutationVariables> = (props) => {
+          const {runId} = props ?? {};
+
+          return  tailorRunContinue(runId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TailorRunContinueMutationResult = NonNullable<Awaited<ReturnType<typeof tailorRunContinue>>>
+
+    export type TailorRunContinueMutationError = void | TailorError
+    export type TailorRunContinueMutationVariables = {runId: string}
+
+    export const useTailorRunContinue = <TError = void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof tailorRunContinue>>,
+        TError,
+        TailorRunContinueMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTailorRunContinueMutationOptions(options), queryClient);
     }

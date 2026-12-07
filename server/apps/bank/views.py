@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from apps.demo.quotas import check_guest_write
 from apps.resumes.throttles import WriteRateThrottle
 
-from .from_resume import entries_from_resume
+from .from_resume import fill
 from .models import BankEntry
 from .serializers import BankEntrySerializer, ResumeIdSerializer
 
@@ -32,9 +32,7 @@ def _full_response():
 
 
 def _fill(user, resume):
-    room = max(settings.BANK_MAX_ENTRIES - BankEntry.objects.filter(user=user).count(), 0)
-    entries = entries_from_resume(resume)[:room]
-    return BankEntry.objects.bulk_create(entries)
+    return fill(user, resume)
 
 
 @extend_schema_view(

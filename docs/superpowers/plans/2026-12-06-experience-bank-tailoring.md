@@ -43,6 +43,16 @@ Stage 6, so visitors never see a half-built feature and the new endpoints are ne
 
 Stage 1 doesn't depend on code, so it can run alongside Stage 2 if James prefers.
 
+**Branches and PRs (James, 2026-12-07):** each stage gets its own branch from the up-to-date `dev`, started only after
+the previous stage's PR is merged, and ends with an independent review and its own PR into `dev`; no stacked PRs
+and no single large PR. Stage 5 is likely to ship as two PRs (the bank page, then the tailoring page).
+
+**Visual review before Stage 6 (James, 2026-12-07):** after Stage 5 merges and before Stage 6 starts, Claude does a
+visual walkthrough of the entire site in a real browser (desktop and tablet widths, light and dark, AI mocked),
+scrutinizing the new bank and tailoring UI and UX against `docs/DESIGN.md` and the `screens/6-bank` and
+`screens/7-tailor` mockups, including keyboard, screen reader, and axe checks. Findings go to James as a report with
+screenshots; agreed fixes land on their own branch and PR before Stage 6.
+
 ## Review Focus
 
 1. **The visitor closes the tab mid-stream.** The step in progress finishes and is checkpointed; the run stays resumable; reopening the tailoring page offers "Continue" and does not count or charge a second start. (Task 7 test `test_disconnect_leaves_run_resumable`.)
@@ -196,9 +206,9 @@ def test_saver_roundtrip_and_delete_thread():
 - SSE format (`sse.py`): `event: <name>\ndata: <json>\n\n`; events `run` `{run_id}` (first event of a start), `step` `{step, summary}`, `questions` `{questions}` (then the stream ends with the run `paused`), `result` `{result, result_resume_id}`, `error` `{code, detail}`, and a `: heartbeat` comment every 10 s while a step runs (`sse.with_heartbeats(events: Iterator, interval_s=10)` runs the graph in a worker thread and yields heartbeats between events). Response is `StreamingHttpResponse`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Guest runs attach `suggested_answer` from Task 8 to each question before sending.
 - Budget refused mid-stretch by `_call` -> `error` event `{code: "ai_daily_used" | "ai_visitor_used"}`, run released as `paused` (answers already saved).
 
-- [ ] **Step 1: Write the failing tests:** `test_start_streams_steps_then_questions`, `test_answers_resume_to_result`, `test_start_counts_once_and_answers_do_not` (guest `ai_calls` +1 total over start, answers, continue), `test_preflight_refusal_is_429_and_refunds_count`, `test_start_with_nothing_to_tailor_is_400`, `test_posting_over_limit_is_400`, `test_concurrent_continue_is_409`, `test_disconnect_leaves_run_resumable` (close the streaming iterator after the first `step`; lease expires; `continue` finishes the run), `test_other_users_run_is_404`, `test_heartbeat_between_slow_events` (fake clock), `test_stream_keeps_csp_header`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run the full server suite; `npm run gen:api`; `npm run typecheck`; all pass.
-- [ ] **Step 5:** CHANGELOG. **Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_start_streams_steps_then_questions`, `test_answers_resume_to_result`, `test_start_counts_once_and_answers_do_not` (guest `ai_calls` +1 total over start, answers, continue), `test_preflight_refusal_is_429_and_refunds_count`, `test_start_with_nothing_to_tailor_is_400`, `test_posting_over_limit_is_400`, `test_concurrent_continue_is_409`, `test_disconnect_leaves_run_resumable` (close the streaming iterator after the first `step`; lease expires; `continue` finishes the run), `test_other_users_run_is_404`, `test_heartbeat_between_slow_events` (fake clock), `test_stream_keeps_csp_header`.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run the full server suite; `npm run gen:api`; `npm run typecheck`; all pass.
+- [x] **Step 5:** CHANGELOG. **Stop** for review.
 
 ### Task 8: Demo seed: richer bank, sample posting, hand-written answers
 
@@ -212,9 +222,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Produces `sample_tailoring.suggested_answer(question: Question, user) -> str | None`: only for guests; exact key match, else `None`.
 - Guest start creates bank entries from `SAMPLE_CONTENT` plus `SAMPLE_BANK_EXTRA` with `source="seed"`.
 
-- [ ] **Step 1: Write the failing tests:** `test_guest_starts_with_seeded_bank`, `test_status_includes_sample_posting`, `test_suggested_answer_matches_by_key_only` (a question about an unknown topic gets `None`; a signed-in user always gets `None`), `test_sample_posting_mentions_a_gap_absent_from_bank` (deterministic check: `"terraform"` in the posting, in no seed entry, and in `SAMPLE_ANSWERS`), `test_cleanup_deletes_guest_runs_and_threads`.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS. `npm run gen:api`.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write the failing tests:** `test_guest_starts_with_seeded_bank`, `test_status_includes_sample_posting`, `test_suggested_answer_matches_by_key_only` (a question about an unknown topic gets `None`; a signed-in user always gets `None`), `test_sample_posting_mentions_a_gap_absent_from_bank` (deterministic check: `"terraform"` in the posting, in no seed entry, and in `SAMPLE_ANSWERS`), `test_cleanup_deletes_guest_runs_and_threads`.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement. **Step 4:** Run; PASS. `npm run gen:api`.
+- [x] **Step 5: Stop** for review.
 
 ### Task 9: Mockups for the bank page and the tailoring page (James decides)
 
