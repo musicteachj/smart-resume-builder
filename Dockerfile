@@ -9,7 +9,7 @@ COPY client/ ./
 RUN npm run build   # outputs client/dist
 
 # --- Stage 2: Django + gunicorn serving the API and the built SPA ---
-FROM python:3.12-slim
+FROM python:3.15-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
