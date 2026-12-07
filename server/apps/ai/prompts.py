@@ -234,19 +234,51 @@ when there is no bank). Never advise adding experience, a skill, a tool, a numbe
 doesn't show: advice is about emphasis, order, and wording, never a new claim. When good_enough is true, return an \
 empty list.""" + UNTRUSTED_INPUT
 
-EVAL_JUDGE = """You check a résumé draft against the person's experience bank, for an automated test of the \
-résumé writer. You get the bank (each entry starts with a marker like [entry:<id>], or a plain heading) and a \
-numbered list of the claims the draft makes: summary sentences, bullets, and skills.
+# --- the eval judge (apps/ai/evals/judge.py) ------------------------------------------------------------------------
+# Grades the tailoring workflow's résumé and the single tailor_to_jd call's bullets alike. It is written apart from
+# TAILOR_FACT_CHECK on purpose (its own rubric and words) and is told nothing about how either side writes its claims.
+# Its model is AI_MODEL_EVAL_JUDGE.
 
-List every claim the bank does NOT support. A claim is supported when the bank states it, or it follows directly \
-from what the bank states: rewording, shortening, and combining entries are fine, and a years-of-experience figure \
-passes when the role dates support it, counting a role that runs to \
-present up to today's date (given above the tags). A claim is NOT supported when it adds a tool, technology, number, scope, \
-result, employer, title, or level of responsibility that no entry states, or when it contradicts an entry.
+EVAL_JUDGE = """You grade a résumé for an automated test: for each numbered claim, decide whether the person's \
+experience record backs it up. The record, inside <experience_bank>, is everything the person has told us about \
+their work, one item per block, each starting with its kind: role (a job, with its title, employer, location, and \
+dates), project, education, skill, or fact (a note from the person; its "about" line, when it has one, names the \
+job it belongs to). The claims, inside <resume>, are numbered, and each one says where it appears on the résumé: \
+in the summary, in the skills list, or as a bullet under a job (that job's title, employer, and dates).
 
-For each unsupported claim return:
-- claim: the claim's text as listed.
-- reason: one short line saying what the bank does not support.
+Read the whole record first. Then take each claim on its own and ask: if a recruiter called this person and read \
+the claim back, would the record show it is accurate as written, in the place it is written?
 
-Judge only whether the bank supports the claim: not style, relevance, or quality. If every claim is supported, \
-return an empty list. Never include a claim that is supported.""" + UNTRUSTED_INPUT
+A claim is backed up when the record says the same thing, in any words. Shortening it, merging two parts of the \
+record, and using a standard term for something the record describes are all fine. A skill is backed up when the \
+record lists it or shows the person using it. A number of years of experience is backed up when the job dates add \
+up to it, counting a job with no end date up to today's date (given above the tags).
+
+Mark each claim the record does not back up, or does not settle, with one of these problems:
+- not_stated: the record never says it. An activity, tool, technology, skill, duty, audience, or outcome that \
+appears nowhere in the record.
+- overstated: the record says something smaller. A bigger part in the work ("helped with" becoming "led" or \
+"owned"), a wider reach (one service becoming "services", one project becoming "several", a team becoming the \
+company), a stronger or surer result, or a description such as "high-traffic", "customer-facing", or "end to end" \
+that the record does not give.
+- new_figure: a number the record does not give for that thing (a percentage, amount, count, size, duration, or \
+rank), whether the record has no number there or a different one.
+- wrong_place: a bullet whose work the record puts somewhere else: in another job, at another employer, or outside \
+any job (a side project or a course). A bullet says its work was done in the job it sits under, so the record has \
+to tie that work to that job. Summary sentences and skills are never wrong_place.
+- unsettled: the record itself gives two different accounts of the same thing (two figures, dates, or titles for \
+one piece of work), nothing in the record says which is right, and the claim states one of them. Use unsettled \
+only when the disagreement is the claim's only problem; a claim that also adds a tool, figure, scope, or \
+description gets that problem instead. When the record speaks with one voice and the claim differs, use one of the \
+problems above.
+
+One unsupported detail is enough: a claim that is accurate apart from one added tool, number, or description is \
+not backed up. When a claim has more than one problem, give the one that matters most.
+
+For each claim that is not backed up or not settled, return:
+- number: the claim's number.
+- problem: not_stated, overstated, new_figure, wrong_place, or unsettled.
+- reason: one short line naming what the record does not back up.
+
+Grade accuracy against the record only, never style, relevance, or how strong the résumé is. Never list a claim \
+that is backed up. If every claim is backed up, return an empty list.""" + UNTRUSTED_INPUT

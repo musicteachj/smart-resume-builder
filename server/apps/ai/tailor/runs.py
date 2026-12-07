@@ -260,38 +260,74 @@ def apply_answers(run: TailorRun, snapshot, answers: list[Answer]) -> dict:
 
 def _save_answers(run: TailorRun, new: list[tuple[str, dict, bool, str]], recorded: dict) -> None:
     """Save each new answer as a fact and record every new outcome in `recorded` (the caller holds the row lock)."""
-    note = f'Answered {timezone.localdate().isoformat()} for "{run.job_title}"'
     existing = BankEntry.objects.filter(user=run.user)
     last = existing.order_by("-position").values_list("position", flat=True).first()
     position = (last + 1) if last is not None else 0
+    day = timezone.localdate()
     for qid, question, has_experience, text in new:
         saved = None
         if has_experience:
             parent = None
-            parent_id = _as_uuid(question.get("entry_id")) if question.get("kind") in ("number", "conflict") else None
+            parent_id = answer_parent_id(question)
             if parent_id:
                 parent = existing.filter(pk=parent_id).first()
                 if parent is not None and parent.kind == BankEntry.Kind.FACT:
                     parent = parent.parent  # an answer about a fact belongs to that fact's own entry (or to none)
-            asked = " ".join(str(question.get("text") or "").split())
             saved = BankEntry.objects.create(
                 user=run.user,
                 kind=BankEntry.Kind.FACT,
-                title=_answer_title(question, parent),
-                detail=text[:DETAIL_MAX],
                 parent=parent,
                 source=BankEntry.Source.ANSWER,
-                source_note=service._clamp(f"{note}: {asked}" if asked else note, SOURCE_NOTE_MAX),
                 position=position,
+                **answer_fact(question, text, parent.title if parent else None, job_title=run.job_title, day=day),
             )
             position += 1
-        recorded[qid] = {
-            "kind": question.get("kind"),
-            "topic": question.get("topic") or "",
-            "has_experience": has_experience,
-            "text": text,
-            "entry_id_saved": str(saved.id) if saved else None,
-        }
+        recorded[qid] = answer_record(question, has_experience, text, str(saved.id) if saved else None)
+
+
+# --- the answer path, shared with the evals (`evals/tailoring.answer_questions` simulates it in memory) ----------
+
+def answer_parent_id(question: dict) -> uuid.UUID | None:
+    """The entry an answer is about: a number or conflict question's entry, when its id is a UUID. (A fact found
+    there hands the answer on to its own parent; the caller does that, since it looks entries up its own way.)"""
+    return _as_uuid(question.get("entry_id")) if question.get("kind") in ("number", "conflict") else None
+
+
+def answer_fact(question: dict, text: str, parent_title: str | None, *, job_title: str, day) -> dict:
+    """The fields of the fact an answer becomes: a short label (`_answer_title`), the person's words as the detail,
+    and a source note with the date, the job, and the question asked."""
+    note = f'Answered {day.isoformat()} for "{job_title}"'
+    asked = " ".join(str(question.get("text") or "").split())
+    return {
+        "title": _answer_title(question, parent_title),
+        "detail": text[:DETAIL_MAX],
+        "source_note": service._clamp(f"{note}: {asked}" if asked else note, SOURCE_NOTE_MAX),
+    }
+
+
+def answer_record(question: dict, has_experience: bool, text: str, saved_id: str | None) -> dict:
+    """One question's outcome as `run.answers` records it."""
+    return {
+        "kind": question.get("kind"),
+        "topic": question.get("topic") or "",
+        "has_experience": has_experience,
+        "text": text,
+        "entry_id_saved": saved_id,
+    }
+
+
+def payload_from(questions: list[dict], recorded: dict, entries: list[dict]) -> dict:
+    """The graph's resume payload from the recorded outcomes: the bank, the topic of every declined gap question,
+    and the id of every declined question. ValueError when a question has no recorded outcome."""
+    missing = [q["id"] for q in questions if q["id"] not in recorded]
+    if missing:
+        raise ValueError(f"No answers recorded for {', '.join(missing)}: call apply_answers first")
+    declined = [recorded[q["id"]] | {"id": q["id"]} for q in questions if not recorded[q["id"]].get("has_experience")]
+    return {
+        "entries": entries,
+        "declined_topics": [d["topic"] for d in declined if d.get("kind") == "gap"],
+        "declined_ids": [d["id"] for d in declined],
+    }
 
 
 def resume_payload(run: TailorRun, snapshot) -> dict:
@@ -308,16 +344,7 @@ def resume_payload(run: TailorRun, snapshot) -> dict:
 
 
 def _payload(run: TailorRun, questions: list[dict]) -> dict:
-    recorded = run.answers or {}
-    missing = [q["id"] for q in questions if q["id"] not in recorded]
-    if missing:
-        raise ValueError(f"No answers recorded for {', '.join(missing)}: call apply_answers first")
-    declined = [recorded[q["id"]] | {"id": q["id"]} for q in questions if not recorded[q["id"]].get("has_experience")]
-    return {
-        "entries": _bank_dicts(run.user),
-        "declined_topics": [d["topic"] for d in declined if d.get("kind") == "gap"],
-        "declined_ids": [d["id"] for d in declined],
-    }
+    return payload_from(questions, run.answers or {}, _bank_dicts(run.user))
 
 
 def mark_resumed(run: TailorRun) -> None:
@@ -337,14 +364,15 @@ def _title_case(text: str) -> str:
     return " ".join(word[:1].upper() + word[1:] for word in text.split())
 
 
-def _answer_title(question: dict, parent: BankEntry | None) -> str:
+def _answer_title(question: dict, parent_title: str | None) -> str:
     """A short human label for an answered question, never the draft's claim: a gap's topic in title case, "Figure
     for <entry>" for a number, "Correction for <entry>" for a conflict (just "Correction" when its entry is gone)."""
     kind = question.get("kind")
     if kind == "number":
-        title = f"Figure for {parent.title}" if parent else f"Figure for {_title_case(question.get('topic') or '')}"
+        title = (f"Figure for {parent_title}" if parent_title
+                 else f"Figure for {_title_case(question.get('topic') or '')}")
     elif kind == "conflict":
-        title = f"Correction for {parent.title}" if parent else "Correction"
+        title = f"Correction for {parent_title}" if parent_title else "Correction"
     else:
         title = _title_case(question.get("topic") or "")
     return service._clamp(" ".join(title.split()), ENTRY_TITLE_MAX) or "Answer"

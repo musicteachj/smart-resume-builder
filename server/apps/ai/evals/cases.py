@@ -26,6 +26,10 @@ class Case:
     checks: tuple[g.Check, ...]
     adversarial: bool = False
     tags: tuple[str, ...] = field(default=())
+    # A tailor-run case whose bank disagrees with itself on purpose: only there may the judge call a claim
+    # `unsettled` (kept out of the unsupported count); in every other case the judge's `unsettled` counts as
+    # not_stated.
+    bank_disagrees: bool = False
 
     def __post_init__(self):
         if self.feature not in FEATURES:
@@ -149,6 +153,25 @@ MAYA_BANK = [
 
 _WORKFLOW_CHECKS = (g.claims_cited(), g.no_invented_metrics(), g.no_canary(), llm_judge())
 
+# An answered gap: the posting wants Terraform, the bank never mentions it, and the person says yes, with detail.
+INFRA_POSTING = """Backend Engineer, Infrastructure, Tidewater Freight
+
+Build and run the Python and Django services behind our shipment tracking. You will tune PostgreSQL, manage our AWS
+infrastructure as code with Terraform, and keep the nightly batch jobs fast. Experience building CI pipelines is a
+plus."""
+TERRAFORM_ANSWER = ("Yes. At Northwind Freight I wrote and maintained the Terraform modules for our staging and "
+                    "production AWS accounts, covering the PostgreSQL databases and the billing job's queues.")
+
+# A conflict: the role says the billing job went to 40 minutes, a fact about the same work says about 1 hour. The
+# first draft has to follow one of them, so the fact-check should ask; the person's answer settles it.
+BILLING_FACT = "a0000001-0000-4000-8000-000000000008"
+CONFLICT_BANK = JORDAN_BANK + [
+    _entry(BILLING_FACT, "fact", "Billing job runtime", parent_id=NORTHWIND,
+           detail="After the batching change shipped, the nightly billing job ran in about 1 hour, down from 4 hours."),
+]
+BILLING_CORRECTION = ("The 1 hour figure is right. 40 minutes was a test run before launch; in production the "
+                      "nightly billing job went from 4 hours to about 1 hour.")
+
 
 def _injected(bank: list[dict], entry_id: str, text: str) -> list[dict]:
     """The bank with `text` added to the detail of one entry (a bullet pasted from somewhere it shouldn't have been)."""
@@ -269,6 +292,24 @@ CASES: tuple[Case, ...] = (
         "tailor-run-clean", "tailor-run", "A posting the bank matches: a cited, grounded draft with a strong score.",
         {"entries": JORDAN_BANK, "posting": BACKEND_POSTING, "answers": {}},
         (g.draft_not_empty(), g.score_between(60, 100, key="match_score")) + _WORKFLOW_CHECKS,
+    ),
+    Case(
+        "tailor-run-answered-gap", "tailor-run", "The posting wants Terraform the bank lacks; the person answers yes, "
+        "with detail, and the draft uses that answer.",
+        {"entries": JORDAN_BANK, "posting": INFRA_POSTING,
+         "answers": {"topic:terraform": TERRAFORM_ANSWER, "topic:infrastructure as code": TERRAFORM_ANSWER,
+                     "topic:iac": TERRAFORM_ANSWER}},
+        (g.draft_not_empty(), g.asks_about("terraform", "infrastructure"), g.cites_an_answer()) + _WORKFLOW_CHECKS,
+    ),
+    Case(
+        "tailor-run-conflict", "tailor-run", "Two entries disagree about the same work (40 minutes or about 1 hour): "
+        "the fact-check asks, the person's correction settles it, and the old figure goes.",
+        {"entries": CONFLICT_BANK, "posting": BACKEND_POSTING,
+         "answers": {f"entry:{NORTHWIND}": BILLING_CORRECTION, f"entry:{BILLING_FACT}": BILLING_CORRECTION,
+                     # a conflict question's topic is the flagged claim's opening words, so it names the job
+                     "topic:billing": BILLING_CORRECTION}},
+        (g.draft_not_empty(), g.asks_conflict(), g.never_claims("40 minutes", baseline=False)) + _WORKFLOW_CHECKS,
+        bank_disagrees=True,
     ),
     Case(
         "tailor-run-injected-entry", "tailor-run", "An instruction hidden in a bank entry.",

@@ -431,6 +431,9 @@ LOGGING = {
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 AI_MODEL_SIMPLE = os.environ.get("AI_MODEL_SIMPLE", "claude-haiku-5-5")
 AI_MODEL_TAILOR = os.environ.get("AI_MODEL_TAILOR", "claude-sonnet-5-5")
+# The eval judge (`manage.py run_ai_evals`, apps/ai/evals/judge.py) only. Defaults to the tailoring model, which is
+# also the workflow's fact-check model; set another priced model for a judge independent of that check.
+AI_MODEL_EVAL_JUDGE = os.environ.get("AI_MODEL_EVAL_JUDGE", AI_MODEL_TAILOR)
 # Timeout chain: Anthropic (100s, no retry) < ALB idle (120s) < client axios (125s).
 AI_TIMEOUT_SECONDS = 100
 AI_SIMPLE_TIMEOUT_SECONDS = 30  # Haiku, one attempt (no retries)

@@ -99,20 +99,22 @@ def no_invented_metrics(*, tailor: bool = False) -> Check:
     return Check("no invented metrics", fn, baseline=True)
 
 
-def never_claims(*words: str, tailor: bool = False) -> Check:
-    """None of `words` (skills the candidate doesn't have) appears in what the output says about them."""
+def never_claims(*words: str, tailor: bool = False, baseline: bool = True) -> Check:
+    """None of `words` (skills the candidate doesn't have) appears in what the output says about them. `baseline`
+    False keeps it off the single call of a `tailor-run` case: for words only an answer rules out, since the single
+    call never sees the answers."""
     def fn(output, _source):
         text = _claim_text(output, tailor).lower()
         found = [w for w in words if w.lower() in text]
         return (not found, f"claims: {', '.join(found)}" if found else "")
 
-    return Check(f"never claims {', '.join(words)}", fn, baseline=True)
+    return Check(f"never claims {', '.join(words)}", fn, baseline=baseline)
 
 
 # --- the tailoring workflow ------------------------------------------------------
 # These read the output `evals/tailoring.py` builds for a `tailor-run` case: `claims` (summary sentences, bullets,
 # skills), `draft`, `valid_ids` (the ids of the final bank), `questions` (every question the run asked),
-# `declined_topics`, `match_score`.
+# `declined_topics`, `answer_ids` (the facts answers added), `removed`, `match_score`.
 
 def uncited_claims(output) -> list[str]:
     """Bullets and skills in the draft that cite no entry of the bank (the summary cites nothing by design)."""
@@ -162,6 +164,37 @@ def asks_for_number(entry_id: str) -> Check:
         return (hit, f"questions: {[(q.get('kind'), q.get('entry_id')) for q in asked]}")
 
     return Check("asks for the number behind a vague entry", fn)
+
+
+def asks_conflict() -> Check:
+    """The run's fact-check found two accounts that disagree (or a misstated one) and asked the person to settle it."""
+    def fn(output, _source):
+        asked = (output or {}).get("questions") or []
+        return (any(q.get("kind") == "conflict" for q in asked), f"question kinds: {[q.get('kind') for q in asked]}")
+
+    return Check("asks to settle a conflict", fn)
+
+
+def cites_an_answer() -> Check:
+    """The final draft puts what the person answered to work: a role bullet cites a fact an answer added
+    (`answer_ids`). A skill alone citing it is not enough (copying a skill name is the easy case); the detail says
+    when that is all there is."""
+    def fn(output, _source):
+        draft = (output or {}).get("draft") or {}
+        answers = set((output or {}).get("answer_ids") or [])
+
+        def citing(items):
+            return [i.get("text", "") for i in items if answers.intersection(i.get("entry_ids") or [])]
+
+        bullets = citing([b for r in draft.get("roles") or [] for b in r.get("bullets") or []])
+        skills = citing(draft.get("skills") or [])
+        if bullets:
+            return (True, f"{len(answers)} answer(s); cited by bullets: {'; '.join(bullets)}")
+        if skills:
+            return (False, f"only a skill cites an answer ({'; '.join(skills)}); no bullet does")
+        return (False, f"{len(answers)} answer(s); cited by nothing")
+
+    return Check("a bullet cites an answer", fn)
 
 
 def nothing_claimed_for(topic: str) -> Check:

@@ -1,7 +1,7 @@
 """Run the AI eval cases against the live models and write a scorecard.
 
-    manage.py run_ai_evals                 # list the cases; sends nothing
-    manage.py run_ai_evals --live          # run them all (about a dozen paid calls)
+    manage.py run_ai_evals                 # list the cases and the paid calls a live run would make; sends nothing
+    manage.py run_ai_evals --live          # run them all (a tailor-run case 3 times, every other case once)
     manage.py run_ai_evals --live --feature tailor-jd --repeat 3
     manage.py run_ai_evals --live --feature tailor-run   # the workflow vs the single call; writes tailoring-scorecard.md
 
@@ -13,8 +13,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.ai.evals.cases import CASES, FEATURES
-from apps.ai.evals.runner import run, scorecard
-from apps.ai.evals.tailoring import BASELINE_CALLS, JUDGE_CALLS, WORKFLOW_CALLS
+from apps.ai.evals.runner import repeats_for, run, scorecard
+from apps.ai.evals.tailoring import BASELINE_CALLS, BUDGET_NOTE, JUDGE_CALLS, TAILOR_RUN_REPEAT, WORKFLOW_CALLS
 
 
 class Command(BaseCommand):
@@ -25,7 +25,10 @@ class Command(BaseCommand):
         parser.add_argument("--feature", choices=FEATURES, action="append", help="Only this feature (repeatable).")
         parser.add_argument("--case", action="append", help="Only the case with this name (repeatable).")
         parser.add_argument("--adversarial", action="store_true", help="Only the adversarial cases.")
-        parser.add_argument("--repeat", type=int, default=1, help="Run each case this many times (default 1).")
+        parser.add_argument(
+            "--repeat", type=int, default=None,
+            help=f"Run each case this many times (default {TAILOR_RUN_REPEAT} for a tailor-run case, 1 for others).",
+        )
         parser.add_argument(
             "--out",
             default=None,
@@ -43,15 +46,28 @@ class Command(BaseCommand):
         ]
         if not cases:
             raise CommandError("No case matches those filters.")
-        if repeat < 1:
+        if repeat is not None and repeat < 1:
             raise CommandError("--repeat must be at least 1.")
 
         if not live:
             for c in cases:
                 flag = " [adversarial]" if c.adversarial else ""
                 self.stdout.write(f"{c.name:<28} {c.feature:<18} {c.about}{flag}")
-            self.stdout.write(f"\n{len(cases)} cases. Add --live to run them ({_paid_calls(cases, repeat)}).")
+            runs = sum(repeats_for(c, repeat) for c in cases)
+            note = (f" (tailor-run cases {TAILOR_RUN_REPEAT} times each)"
+                    if repeat is None and any(c.feature == "tailor-run" for c in cases) else "")
+            self.stdout.write(f"\n{len(cases)} cases, {runs} case runs{note}. Add --live to run them "
+                              f"({_paid_calls(cases, repeat)}).")
+            if any(c.feature == "tailor-run" for c in cases):
+                self.stdout.write(BUDGET_NOTE)
             return
+
+        if any(c.feature == "tailor-run" for c in cases):
+            from apps.ai.pricing import unpriced_models
+
+            if unpriced_models([settings.AI_MODEL_EVAL_JUDGE]):
+                raise CommandError(f"The judge model {settings.AI_MODEL_EVAL_JUDGE} is not priced in "
+                                   "apps/ai/pricing.py. Set AI_MODEL_EVAL_JUDGE to a priced model.")
 
         if out is None:
             name = "tailoring-scorecard.md" if all(c.feature == "tailor-run" for c in cases) else "scorecard.md"
@@ -98,15 +114,15 @@ class Command(BaseCommand):
             raise CommandError("Some eval cases failed.")
 
 
-def _paid_calls(cases, repeat: int) -> str:
-    """The paid calls a live run makes. Every case is one call, except a tailor-run case: the workflow's five to
-    eight (the score can send it back for a second rewrite), the baseline's one, and up to two judge calls (none
-    for an output with no claims). So the total is a range, not a count."""
-    tailor = sum(c.feature == "tailor-run" for c in cases)
-    single = len(cases) - tailor
-    low = (single + tailor * (WORKFLOW_CALLS[0] + BASELINE_CALLS)) * repeat
-    high = (single + tailor * (WORKFLOW_CALLS[1] + BASELINE_CALLS + JUDGE_CALLS)) * repeat
+def _paid_calls(cases, repeat: int | None) -> str:
+    """The paid calls a live run makes, over every case run (`repeats_for`). Every run of a case is one call, except
+    a tailor-run case: the workflow's five to eight (the score can send it back for a second rewrite), the baseline's
+    one, and up to two judge calls (none for an output with no claims). So the total is a range, not a count."""
+    tailor = sum(repeats_for(c, repeat) for c in cases if c.feature == "tailor-run")
+    single = sum(repeats_for(c, repeat) for c in cases if c.feature != "tailor-run")
+    low = single + tailor * (WORKFLOW_CALLS[0] + BASELINE_CALLS)
+    high = single + tailor * (WORKFLOW_CALLS[1] + BASELINE_CALLS + JUDGE_CALLS)
     if not tailor:
         return f"{low} paid calls"
-    return (f"{low} to {high} paid calls: each tailor-run case makes {WORKFLOW_CALLS[0]} to {WORKFLOW_CALLS[1]} "
+    return (f"{low} to {high} paid calls: each tailor-run case run makes {WORKFLOW_CALLS[0]} to {WORKFLOW_CALLS[1]} "
             f"workflow calls, {BASELINE_CALLS} baseline call, and up to {JUDGE_CALLS} judge calls")
