@@ -14,6 +14,7 @@ class AIUsageLog(models.Model):
         ("parse-resume", "Parse résumé"),
         ("cover-letter", "Cover letter"),
         ("ats-check", "ATS health check"),
+        ("tailor-run", "Tailoring run"),
     ]
 
     user = models.ForeignKey(
@@ -110,6 +111,8 @@ class TailorRun(models.Model):
     # the holder of that token can `runs.renew` or `runs.release` it.
     lease_until = models.DateTimeField(null=True, blank=True)
     lease_token = models.UUIDField(null=True, blank=True)
+    # How many times a run released as failed was continued: each re-runs a paid step at no count, so it is capped.
+    failed_continues = models.PositiveSmallIntegerField(default=0, db_default=0)
     pending_questions = models.JSONField(default=list, blank=True)
     # Every answered pause's answers, by question id: {"kind", "topic", "has_experience", "text", "entry_id_saved"}
     # (`runs.apply_answers`), kept for the record and so a retry rebuilds the same resume payload.

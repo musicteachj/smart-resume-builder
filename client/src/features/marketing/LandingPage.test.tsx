@@ -23,6 +23,7 @@ import { LandingPage } from "./LandingPage";
 
 const DEMO: DemoStatus = {
   demo_mode: true,
+  sample_job_posting: "Sample posting",
   ai_available: true,
   ai_reason: "ok",
   guest_start_available: true,

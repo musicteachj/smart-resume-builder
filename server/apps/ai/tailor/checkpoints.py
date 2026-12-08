@@ -42,3 +42,26 @@ def open_saver():
 def delete_thread(thread_id: str) -> None:
     with open_saver() as saver:
         saver.delete_thread(thread_id)
+
+
+_CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
+
+
+def delete_orphan_threads() -> int:
+    """Delete every checkpoint thread no tailoring run owns, and return how many threads that was.
+
+    A run's thread is deleted with the run, but a stream's worker can still finish the step it was running after
+    that (a guest removed mid-stream) and write one more checkpoint into the deleted thread. Run hourly by
+    `cleanup_demo`. Safe against live runs: a run's row is committed before its first checkpoint is written, so a
+    thread whose run exists is never matched."""
+    orphan = "NOT EXISTS (SELECT 1 FROM ai_tailorrun r WHERE r.id::text = {t}.thread_id)"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(DISTINCT thread_id) FROM ("
+            + " UNION ALL ".join(f"SELECT thread_id FROM {t} WHERE {orphan.format(t=t)}" for t in _CHECKPOINT_TABLES)
+            + ") AS orphans"
+        )
+        threads = int(cursor.fetchone()[0])
+        for table in _CHECKPOINT_TABLES:
+            cursor.execute(f"DELETE FROM {table} WHERE {orphan.format(t=table)}")
+    return threads

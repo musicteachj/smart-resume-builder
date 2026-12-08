@@ -10,6 +10,7 @@ import type { AiReasonEnum } from './aiReasonEnum';
 export interface DemoStatus {
   demo_mode: boolean;
   turnstile_site_key: string;
+  sample_job_posting: string;
   ai_available: boolean;
   ai_reason: AiReasonEnum;
   guest_start_available: boolean;

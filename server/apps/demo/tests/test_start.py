@@ -240,3 +240,21 @@ def test_the_cookie_never_outlives_the_seven_day_refresh_token(client, settings,
     assert int(res.cookies["refresh_token"]["max-age"]) == 7 * 24 * 3600
     exp = RefreshToken(res.cookies["refresh_token"].value)["exp"]
     assert exp - timezone.now().timestamp() <= 7 * 24 * 3600 + 5
+
+
+def test_guest_starts_with_seeded_bank(client, monkeypatch):
+    from apps.bank.models import BankEntry
+    from apps.demo.sample_tailoring import SAMPLE_BANK_EXTRA
+
+    _verdict(monkeypatch, Verdict.PASSED)
+    guest = User.objects.get(pk=client.post(START, BODY, format="json").json()["user"]["id"])
+    entries = list(BankEntry.objects.filter(user=guest))
+    assert {e.source for e in entries} == {"seed"}
+    kinds = [e.kind for e in entries]
+    assert kinds.count("role") == 3 and kinds.count("education") == 1 and kinds.count("skill") == len(SAMPLE_CONTENT["skills"])
+    assert kinds.count("project") == 2 + sum(1 for x in SAMPLE_BANK_EXTRA if x["kind"] == "project")
+    assert kinds.count("fact") == sum(1 for x in SAMPLE_BANK_EXTRA if x["kind"] == "fact") >= 2
+    keys = [e.seed_key for e in entries]
+    assert all(keys) and len(set(keys)) == len(keys)
+    oncall = next(e for e in entries if e.seed_key == "fact-oncall")
+    assert oncall.parent.seed_key == "role-brightwell"

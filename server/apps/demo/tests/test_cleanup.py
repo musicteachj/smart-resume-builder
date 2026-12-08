@@ -1,3 +1,4 @@
+import pytest
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 
@@ -31,14 +32,19 @@ def test_cleanup_removes_expired_guests_and_their_data(guest, user, make_guest):
     assert not User.objects.filter(pk=stale.pk).exists()
     assert not Resume.objects.filter(user_id=stale.pk).exists()
     assert User.objects.filter(pk__in=[guest.pk, user.pk]).count() == 2
-    assert output.strip() == "cleanup_demo: guests_deleted=1 reservations_swept=0 reservations_pruned=0"
+    # Other tests leave orphan checkpoint threads behind (a flush truncates ai_tailorrun, not LangGraph's tables).
+    assert output.strip().startswith(
+        "cleanup_demo: guests_deleted=1 reservations_swept=0 reservations_pruned=0 checkpoint_threads_swept="
+    )
 
 
 def test_cleanup_sweeps_stale_reservations(at):
     at(datetime(2026, 11, 1, 12, tzinfo=UTC))
     ledger.reserve(amount_micros=1000, **DAY)
     at(datetime(2026, 11, 1, 12, 11, tzinfo=UTC))
-    assert run().strip() == "cleanup_demo: guests_deleted=0 reservations_swept=1 reservations_pruned=0"
+    assert run().strip().startswith(
+        "cleanup_demo: guests_deleted=0 reservations_swept=1 reservations_pruned=0 checkpoint_threads_swept="
+    )
     row = AIReservation.objects.get()
     assert row.settled_at is not None and row.settled_how == "swept"
     assert AIBudgetDay.objects.get().settled_micros == 1000
@@ -89,4 +95,75 @@ def test_cleanup_works_in_batches(make_guest):
 def test_a_second_run_finds_nothing(make_guest):
     expired(make_guest)
     assert "guests_deleted=1" in run()
-    assert run().strip() == "cleanup_demo: guests_deleted=0 reservations_swept=0 reservations_pruned=0"
+    assert run().strip() == (
+        "cleanup_demo: guests_deleted=0 reservations_swept=0 reservations_pruned=0 checkpoint_threads_swept=0"
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_deletes_guest_runs_and_threads(make_guest, django_capture_on_commit_callbacks):
+    from langgraph.graph import END, START, StateGraph
+    from typing_extensions import TypedDict
+
+    from apps.ai.models import TailorRun
+    from apps.ai.tailor import checkpoints
+
+    class State(TypedDict):
+        value: int
+
+    builder = StateGraph(State)
+    builder.add_node("same", lambda state: {"value": state["value"]})
+    builder.add_edge(START, "same")
+    builder.add_edge("same", END)
+    stale = expired(make_guest)
+    tailor_run = TailorRun.objects.create(user=stale, job_title="t", job_description="d")
+    config = {"configurable": {"thread_id": str(tailor_run.id)}}
+
+    def state():
+        with checkpoints.open_saver() as saver:
+            return builder.compile(checkpointer=saver).get_state(config).values
+
+    with checkpoints.open_saver() as saver:
+        builder.compile(checkpointer=saver).invoke({"value": 1}, config)
+    assert state() == {"value": 1}
+    with django_capture_on_commit_callbacks(execute=True):
+        run()
+    assert not TailorRun.objects.filter(pk=tailor_run.pk).exists()
+    assert state() == {}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_sweeps_orphan_checkpoint_threads(user):
+    """Review M10: a step that finishes after its run was deleted (a guest removed mid-stream) writes a checkpoint
+    no run owns. The hourly cleanup deletes such threads, and never a live run's."""
+    import uuid
+
+    from langgraph.graph import END, START, StateGraph
+    from typing_extensions import TypedDict
+
+    from apps.ai.models import TailorRun
+    from apps.ai.tailor import checkpoints
+
+    class State(TypedDict):
+        value: int
+
+    builder = StateGraph(State)
+    builder.add_node("same", lambda state: {"value": state["value"]})
+    builder.add_edge(START, "same")
+    builder.add_edge("same", END)
+    live = TailorRun.objects.create(user=user, job_title="t", job_description="d")
+    orphan = str(uuid.uuid4())
+
+    def state(thread_id):
+        with checkpoints.open_saver() as saver:
+            return builder.compile(checkpointer=saver).get_state({"configurable": {"thread_id": thread_id}}).values
+
+    run()  # clear what other tests left (a flush truncates ai_tailorrun, not LangGraph's tables)
+    for thread_id in (str(live.id), orphan):
+        with checkpoints.open_saver() as saver:
+            builder.compile(checkpointer=saver).invoke({"value": 1}, {"configurable": {"thread_id": thread_id}})
+    output = run()
+    assert "checkpoint_threads_swept=1" in output
+    assert state(orphan) == {}
+    assert state(str(live.id)) == {"value": 1}
+    assert "checkpoint_threads_swept=0" in run()

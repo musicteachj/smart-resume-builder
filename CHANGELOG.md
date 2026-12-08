@@ -15,11 +15,32 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   `/api/bank/entries` (list, create, patch, delete; 200-entry cap), with `fill-from-resume` and `replace-from-resume`
   to copy a resume in without AI. Entries record where they came from, and facts attach to a parent entry.
   Bank entries count toward a demo guest's storage cap, and deleting one is never blocked by it.
+- Demo guests now start with a seeded experience bank (their sample resume plus two more projects and two facts,
+  marked as demo seed), and `/api/demo/status` returns a sample job posting. The posting asks for Terraform, which
+  the bank lacks, and for a deploy speedup the bank states without a figure. `apps/demo/sample_tailoring.py` holds the
+  hand-written answers that go with them.
 - The tailoring engine (`apps/ai/tailor/`, no UI yet): a LangGraph workflow that selects bank entries, asks about gaps
   and missing figures, writes a draft where every bullet and skill cites its entry, fact-checks it, and scores it. A
   claim no entry supports is removed, never shipped. Runs pause for the person's answers in Postgres checkpoints.
   `stretch.py` prices each stretch (one pause to the next) at its worst case, so the budget can be checked before
   it starts.
+- The tailoring API (`/api/ai/tailor-runs`, no UI yet): start a run from a resume and a job posting, answer its
+  questions, or continue it, each streamed as Server-Sent Events (`run`, `step`, `questions`, `result`, `error`, and a
+  heartbeat every 10 seconds), plus `GET /api/ai/tailor-runs/<id>` for its status. An empty bank is filled from the
+  resume first. A run counts as one AI use when it starts; answering or continuing never counts again and has its own
+  throttle (`tailor-continue`, 60 an hour). The budget for the next stretch is checked before anything runs, from the
+  same bank the run is then sent. A dropped connection or a budget refusal mid-run leaves the run to continue later,
+  without asking answered questions again. A demo guest's questions carry the demo's hand-written sample answer.
+  One run per user streams at a time (another start, answer, or continue gets 409 `run_busy`), and a run that
+  failed can be continued three times before it asks for a new run. A refused start leaves the bank as it was, and
+  a demo guest's sample answer is offered only for the kind of question it was written for. Each server process
+  streams at most `TAILOR_STREAMS_PER_PROCESS` runs at once (default 4), so `/health` always has a thread; past it
+  a start, answer, or continue gets 503 `tailor_busy` ("Tailoring is busy right now. Try again in a minute.") with
+  nothing counted or saved. `/api/ai/tailor-jd` stays until the new
+  tailoring screen replaces it.
+- A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
+  says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
+  summary line).
 - A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
   call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
   268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).

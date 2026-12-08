@@ -22,6 +22,7 @@ import { StartDemoButton } from "./StartDemoButton";
 
 const STATUS: DemoStatus = {
   demo_mode: true,
+  sample_job_posting: "Sample posting",
   turnstile_site_key: "1x00000000000000000000AA",
   ai_available: true,
   ai_reason: "ok",

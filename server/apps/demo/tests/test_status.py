@@ -5,6 +5,8 @@ from rest_framework.test import APIClient
 
 from apps.ai import ledger
 
+from apps.demo.sample_tailoring import SAMPLE_JOB_POSTING
+
 URL = "/api/demo/status"
 
 
@@ -15,6 +17,7 @@ def test_status_is_public_and_describes_the_demo(db, settings):
     assert res.json() == {
         "demo_mode": True,
         "turnstile_site_key": "1x00000000000000000000AA",
+        "sample_job_posting": SAMPLE_JOB_POSTING,
         "ai_available": True,
         "ai_reason": "ok",
         "guest_start_available": True,
@@ -93,3 +96,9 @@ def test_an_expired_guest_does_not_count_toward_the_cap(db, settings, make_guest
     settings.DEMO_MAX_LIVE_GUESTS = 1
     make_guest(expires=timezone.now() - timedelta(minutes=1))
     assert APIClient().get(URL).json()["guest_start_available"] is True
+
+
+def test_status_includes_sample_posting(db):
+    body = APIClient().get(URL).json()
+    assert body["sample_job_posting"] == SAMPLE_JOB_POSTING
+    assert 1_500 <= len(body["sample_job_posting"]) <= 2_500

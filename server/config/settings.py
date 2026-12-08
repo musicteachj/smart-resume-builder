@@ -295,6 +295,9 @@ REST_FRAMEWORK = {
         # Session refresh, keyed by IP: every page load refreshes, so it gets more room than login.
         "refresh": "60/min",
         "ai-burst": "20/hour",
+        # Answering or continuing a tailoring run, per user: not counted as AI uses, and kept out of "ai-burst" so
+        # reconnecting a dropped stream never trips it.
+        "tailor-continue": "60/hour",
         "writes": "120/min",
         # Password-reset email requests, keyed by IP: limits reset-email spam.
         "password-reset": "5/hour",
@@ -335,6 +338,14 @@ SPECTACULAR_SETTINGS = {
         "ResumeVersionKindEnum": "apps.resumes.models.ResumeVersion.Kind",
         "BankEntryKindEnum": "apps.bank.models.BankEntry.Kind",
         "BankEntrySourceEnum": "apps.bank.models.BankEntry.Source",
+        "TailorRunStatusEnum": "apps.ai.models.TailorRun.Status",
+        "TailorFindingProblemEnum": ["untraceable", "conflict"],
+        # The `event` names of the tailoring stream's events (`apps/ai/tailor/serializers.py`).
+        "TailorRunEventName": ["run"],
+        "TailorStepEventName": ["step"],
+        "TailorQuestionsEventName": ["questions"],
+        "TailorResultEventName": ["result"],
+        "TailorErrorEventName": ["error"],
     },
 }
 
@@ -509,6 +520,10 @@ TAILOR_EFFORT = {
 # longest; a bank well past the cap prices about $0.03 more, $0.49 to $0.55, because the preflight then counts the
 # cap's most expensive characters); 24000 put it near $0.75.
 TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
+# Concurrent tailoring streams per process (`apps/ai/tailor/stream.acquire_slot`). Each stream holds one gunicorn
+# request thread for its whole stretch (gthread: 2 workers x 8 threads, see the Dockerfile), and /health needs a free
+# one, so this stays well under the thread count. Past it a start, answer, or continue gets 503 `tailor_busy`.
+TAILOR_STREAMS_PER_PROCESS = _env_int("TAILOR_STREAMS_PER_PROCESS", "4", minimum=1)
 
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.

@@ -361,16 +361,16 @@ def test_deleting_user_cascades_to_checkpoint_thread():
 
 
 def test_preflight_micros_prices_the_current_bank_with_the_runs_answers(user, role):
-    """Round 3: the run layer's one pricing call reads the bank, the posting, and the answer ids itself."""
+    """Round 3: the run layer's one pricing call takes the bank the request read, the posting, and the answer ids."""
     from apps.ai.tailor import stretch
 
     run = _run(user, questions=[_q()])
     runs.apply_answers(run, _snap(run), [_ans(text="Used it daily.")])
     run.refresh_from_db()
     snap = _snap(run)
-    bank = runs._bank_dicts(user)
+    bank = runs.bank_entries(user)
     assert len(bank) == 2 and runs.answer_entry_ids(run.answers)
-    assert runs.preflight_micros(run, snap) == stretch.preflight_micros(
+    assert runs.preflight_micros(run, snap, bank) == stretch.preflight_micros(
         snap, bank, run.job_description, answer_ids=runs.answer_entry_ids(run.answers)) > 0
 
 
@@ -594,7 +594,7 @@ def test_a_retry_after_a_failure_rebuilds_the_identical_payload(user, role):
     payload = runs.apply_answers(run, _snap(run), [_ans("g", yes=False), _ans("c", text="It was 5.")])
     fresh = TailorRun.objects.get(pk=run.pk)
     assert fresh.pending_questions == questions
-    assert runs.resume_payload(fresh, _snap(fresh)) == payload
+    assert runs.resume_payload(fresh, _snap(fresh), runs.bank_entries(user)) == payload
     assert runs.apply_answers(fresh, _snap(fresh), [_ans("g", yes=False), _ans("c", text="It was 5.")]) == payload
     assert payload["declined_topics"] == ["Terraform"] and payload["declined_ids"] == ["g"]
     assert BankEntry.objects.filter(user=user, kind="fact").count() == 1
@@ -603,7 +603,7 @@ def test_a_retry_after_a_failure_rebuilds_the_identical_payload(user, role):
 def test_resume_payload_needs_the_answers_applied_first(user):
     run = _run(user, questions=[_q()])
     with pytest.raises(ValueError):
-        runs.resume_payload(run, _snap(run))
+        runs.resume_payload(run, _snap(run), [])
 
 
 def test_changed_answers_to_an_answered_pause_are_refused(user):
@@ -675,7 +675,7 @@ def _paused_graph(monkeypatch, user, run, questions):
     monkeypatch.setattr(calls, "select_entries", lambda entries, posting, *, visitor_id: {"entry_ids": []})
     monkeypatch.setattr(calls, "find_gaps", lambda entries, posting, *, visitor_id: {"questions": list(questions)})
     app, config = graph.build(InMemorySaver()), {"configurable": {"thread_id": str(run.id)}}
-    app.invoke(graph.initial_state("Platform Engineer.", runs._bank_dicts(user), visitor_id=None), config)
+    app.invoke(graph.initial_state("Platform Engineer.", runs.bank_entries(user), visitor_id=None), config)
     return app, config
 
 
@@ -702,7 +702,7 @@ def test_a_retry_after_mark_resumed_still_carries_the_declined_data(monkeypatch,
     runs.mark_resumed(run)
     fresh = TailorRun.objects.get(pk=run.pk)
     assert fresh.pending_questions == [] and app.get_state(config).next == ("ask",)
-    assert runs.resume_payload(fresh, app.get_state(config)) == payload
+    assert runs.resume_payload(fresh, app.get_state(config), runs.bank_entries(user)) == payload
     # Re-sending the recorded answers is accepted too, and saves nothing new.
     again = runs.apply_answers(fresh, app.get_state(config), [_ans("g", yes=False), _ans("n", yes=False),
                                                                _ans("k", text="Two years of Kafka.")])
@@ -721,7 +721,7 @@ def test_answers_are_refused_unless_the_graph_is_paused_at_ask(monkeypatch, user
         with pytest.raises(runs.RunNotPaused):
             runs.apply_answers(run, snapshot, [_ans()])
         with pytest.raises(runs.RunNotPaused):
-            runs.resume_payload(run, snapshot)
+            runs.resume_payload(run, snapshot, [])
     assert not BankEntry.objects.filter(kind="fact").exists()
     # A real finished run is not paused either.
     monkeypatch.setattr(calls, "select_entries", lambda entries, posting, *, visitor_id: {"entry_ids": []})
@@ -744,7 +744,7 @@ def test_a_snapshot_of_another_runs_thread_is_refused(monkeypatch, user, role):
         with pytest.raises(runs.RunNotPaused):
             runs.apply_answers(run, snapshot, [_ans()])
         with pytest.raises(runs.RunNotPaused):
-            runs.resume_payload(run, snapshot)
+            runs.resume_payload(run, snapshot, [])
     app, config = _paused_graph(monkeypatch, user, other, [_q()])
     with pytest.raises(runs.RunNotPaused):
         runs.apply_answers(run, app.get_state(config), [_ans()])

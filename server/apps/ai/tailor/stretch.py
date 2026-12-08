@@ -11,10 +11,10 @@ to the end of the run: the worst case is the longest path the graph can take fro
 What the run layer (the streaming endpoints) must do to keep it (the full contract is in `runs.py`'s docstring):
 
 - Preflight once per request, before it starts, resumes, or continues the graph: `ledger.preflight` with
-  `runs.preflight_micros(run, snapshot)` (which calls `preflight_micros` here), where `snapshot` is the graph's own
-  state read while holding the lease (`stretch_from` also covers a new run, which has no checkpoint, and a worker
-  that died between saving a node's writes and its checkpoint). A refusal answers the normal friendly 429 and
-  nothing runs.
+  `runs.preflight_micros(run, snapshot, entries)` (which calls `preflight_micros` here), where `snapshot` is the
+  graph's own state read while holding the lease and `entries` is the bank the request read once and sends
+  (`stretch_from` also covers a new run, which has no checkpoint, and a worker that died between saving a node's
+  writes and its checkpoint). A refusal answers the normal friendly 429 and nothing runs.
 - Never stop a stream at `find_gaps` or `fact_check` when they ask nothing (the graph has no `interrupt_after`, and the
   run layer must not add one or split the stream there). So a refusal can only come before a stretch starts, never
   after the visitor answered and before the next pause.
