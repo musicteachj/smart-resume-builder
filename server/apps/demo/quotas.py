@@ -39,10 +39,14 @@ def guest_storage_bytes(user_id: int, *, except_run=None) -> int:
     A bank entry counts every column that holds its text: title, organization, location, the two dates, bullets,
     technologies (`tags`), detail, and the source note (which an answer fills with the job title and the question).
     A tailoring run counts every column the visitor or the model writes (the job title and posting, the pending
-    questions, the answers, the steps, and the result), plus its LangGraph checkpoint rows, whole: the checkpoint
-    tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) key a run's rows by `thread_id`, the run's id as
-    text, and they hold the posting, the bank, and every draft the run wrote. `except_run` (a run id) leaves that one
-    run's row and checkpoints out: the save-time check of a run must not refuse it for its own storage.
+    questions, the answers, the steps, and the result), plus every column of its LangGraph checkpoint rows: the
+    checkpoint tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) key a run's rows by `thread_id`, the
+    run's id as text, and they hold the posting, the bank, and every draft the run wrote. They are summed column by
+    column (LangGraph's `langgraph.checkpoint.postgres` schema; a nullable column counts 0 when null):
+    `pg_column_size` of a column reads its stored size, while a whole row (`t.*`) would be built and every TOASTed
+    blob read back, on every guest autosave. A finished run's checkpoints are deleted once its result is saved.
+    `except_run` (a run id) leaves that one run's row and checkpoints out: the save-time check of a run must not
+    refuse it for its own storage.
     """
     sql = """
         SELECT
@@ -58,13 +62,24 @@ def guest_storage_bytes(user_id: int, *, except_run=None) -> int:
                                + pg_column_size(pending_questions) + pg_column_size(answers) + pg_column_size(steps)
                                + pg_column_size(result))
                     FROM ai_tailorrun WHERE user_id = %(u)s AND id::text IS DISTINCT FROM %(r)s), 0)
-        + COALESCE((SELECT SUM(pg_column_size(c.*)) FROM checkpoints c
+        + COALESCE((SELECT SUM(pg_column_size(c.thread_id) + pg_column_size(c.checkpoint_ns)
+                               + pg_column_size(c.checkpoint_id) + COALESCE(pg_column_size(c.parent_checkpoint_id), 0)
+                               + COALESCE(pg_column_size(c.type), 0) + pg_column_size(c.checkpoint)
+                               + pg_column_size(c.metadata))
+                    FROM checkpoints c
                     WHERE c.thread_id IN (SELECT id::text FROM ai_tailorrun WHERE user_id = %(u)s)
                       AND c.thread_id IS DISTINCT FROM %(r)s), 0)
-        + COALESCE((SELECT SUM(pg_column_size(b.*)) FROM checkpoint_blobs b
+        + COALESCE((SELECT SUM(pg_column_size(b.thread_id) + pg_column_size(b.checkpoint_ns)
+                               + pg_column_size(b.channel) + pg_column_size(b.version) + pg_column_size(b.type)
+                               + COALESCE(pg_column_size(b.blob), 0))
+                    FROM checkpoint_blobs b
                     WHERE b.thread_id IN (SELECT id::text FROM ai_tailorrun WHERE user_id = %(u)s)
                       AND b.thread_id IS DISTINCT FROM %(r)s), 0)
-        + COALESCE((SELECT SUM(pg_column_size(w.*)) FROM checkpoint_writes w
+        + COALESCE((SELECT SUM(pg_column_size(w.thread_id) + pg_column_size(w.checkpoint_ns)
+                               + pg_column_size(w.checkpoint_id) + pg_column_size(w.task_id) + pg_column_size(w.idx)
+                               + pg_column_size(w.channel) + COALESCE(pg_column_size(w.type), 0)
+                               + pg_column_size(w.blob) + pg_column_size(w.task_path))
+                    FROM checkpoint_writes w
                     WHERE w.thread_id IN (SELECT id::text FROM ai_tailorrun WHERE user_id = %(u)s)
                       AND w.thread_id IS DISTINCT FROM %(r)s), 0)
     """

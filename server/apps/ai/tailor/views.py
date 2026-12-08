@@ -88,6 +88,7 @@ _CONFLICTS = {
     "run_failed": "This run has failed too many times to continue. Please start a new run.",
 }
 OTHER_RUN_BUSY = "Another tailoring run is in progress. Wait for it to finish, then try again."
+STREAMS_BUSY = "Tailoring is busy right now. Try again in a minute."
 # A run released as failed may be continued this many times: each re-runs a paid step at no count.
 FAILED_CONTINUES_MAX = 3
 
@@ -100,6 +101,26 @@ class _Refused(Exception):
     def __init__(self, response: Response):
         super().__init__(response.status_code)
         self.response = response
+
+
+def _streams_busy() -> Response:
+    """Every stream slot of this process is taken (`stream.acquire_slot`): nothing was counted, claimed, or saved.
+    Its own code, `tailor_busy`, so a client never confuses it with `ai_busy` (a guest's own AI call still running)."""
+    return Response({"code": "tailor_busy", "detail": STREAMS_BUSY}, status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    headers={"Retry-After": "60"})
+
+
+def _with_slot(handler) -> Response:
+    """Run `handler(slot)` holding a stream slot, or answer 503 `tailor_busy` when none is free. A response that hands
+    the slot to its stream body keeps it until the stream ends; any other exit gives it back here."""
+    slot = stream.acquire_slot()
+    if slot is None:
+        return _streams_busy()
+    try:
+        return handler(slot)
+    finally:
+        if not slot.handed:
+            slot.release()
 
 
 def _nothing_to_tailor() -> Response:
@@ -143,7 +164,9 @@ _STREAM = OpenApiResponse(
 _NOT_YOURS = OpenApiResponse(description="No such run of yours.")
 _INVALID = OpenApiResponse(OpenApiTypes.OBJECT, description="A validation error, a guest cap (`demo_limit`), or "
                                                             "`nothing_to_tailor`.")
-_REFUSED = OpenApiResponse(TailorErrorSerializer, description="`ai_off` or `ai_daily_used` (the budget).")
+_REFUSED = OpenApiResponse(TailorErrorSerializer, description="`ai_off` or `ai_daily_used` (the budget), or "
+                                                              "`tailor_busy`: every tailoring stream slot of the "
+                                                              "server is taken (with Retry-After).")
 _BUSY = OpenApiResponse(TailorErrorSerializer, description="`run_busy`, `run_not_paused`, `questions_changed`, or "
                                                            "`run_failed`.")
 _LIMITED = OpenApiResponse(TailorErrorSerializer, description="`ai_rate_limited`, `ai_visitor_used`, or `ai_busy`.")
@@ -174,6 +197,8 @@ class TailorRunStartView(_TailorView):
         responses={
             (200, "text/event-stream"): _STREAM,
             400: _INVALID,
+            401: OpenApiResponse(TailorErrorSerializer, description="`session_ended`: the account was removed (a demo "
+                                                                    "guest that ended or expired)."),
             409: OpenApiResponse(TailorErrorSerializer, description="`run_busy`: another of your runs is streaming."),
             429: OpenApiResponse(TailorLimitError, description="A throttle or budget refusal ({code, detail}), or "
                                                                "an account over its AI count ({detail, scope, "
@@ -188,6 +213,9 @@ class TailorRunStartView(_TailorView):
         user = request.user
         resume, posting = body.validated_data["resume_id"], body.validated_data["job_description"]
         runs.check_can_start(user)  # step 0
+        return _with_slot(lambda slot: self._start(user, resume, posting, slot))
+
+    def _start(self, user, resume, posting, slot):
         visitor = _visitor_id(user)
         # One transaction from the bank fill to the stream: any refusal (or error) rolls back the fill, the count,
         # and the run together, so a refused start leaves the bank and the count as they were. Nothing in it waits
@@ -219,7 +247,7 @@ class TailorRunStartView(_TailorView):
                 events = stream.drive(run, token, graph.initial_state(posting, entries, visitor_id=visitor), lead=lead)
         except _Refused as refused:
             return refused.response
-        return stream.stream_response(events, run=run, token=token, idle_status=Status.RUNNING)
+        return stream.stream_response(events, run=run, token=token, idle_status=Status.RUNNING, slot=slot)
 
 
 class TailorRunAnswersView(_TailorResumeView):
@@ -239,6 +267,9 @@ class TailorRunAnswersView(_TailorResumeView):
         body.is_valid(raise_exception=True)
         answers = body.validated_data["answers"]
         run = _own_run(request, run_id)
+        return _with_slot(lambda slot: self._answer(request, run, answers, slot))
+
+    def _answer(self, request, run, answers, slot):
         token, busy = _claim(run)  # step 1
         if busy is not None:
             return busy
@@ -258,7 +289,7 @@ class TailorRunAnswersView(_TailorResumeView):
                 return _budget_refusal(scope)  # the answers are saved: a retry resumes with them
             handed_over = True
             events = stream.drive(run, token, Command(resume=payload), resuming=True)
-            return stream.stream_response(events, run=run, token=token, idle_status=run.status)
+            return stream.stream_response(events, run=run, token=token, idle_status=run.status, slot=slot)
         finally:
             if not handed_over:
                 runs.release(run, token, run.status)
@@ -273,11 +304,24 @@ class TailorRunContinueView(_TailorResumeView):
             "Not counted as an AI use."
         ),
         request=None,
-        responses={(200, "text/event-stream"): _STREAM, 404: _NOT_YOURS, 409: _BUSY, 429: _LIMITED, 503: _REFUSED},
+        responses={
+            (200, "text/event-stream"): _STREAM,
+            400: OpenApiResponse(TailorErrorSerializer, description="`nothing_to_tailor`: a run that never started, "
+                                                                    "with an empty bank."),
+            404: _NOT_YOURS,
+            409: _BUSY,
+            429: _LIMITED,
+            503: _REFUSED,
+        },
         tags=["ai"],
     )
     def post(self, request, run_id):
         run = _own_run(request, run_id)
+        # A response with nothing paid to stream (a finished run's result, questions only) holds the slot only
+        # while this view decides, and gives it back before it answers.
+        return _with_slot(lambda slot: self._continue(request, run, slot))
+
+    def _continue(self, request, run, slot):
         token, busy = _claim(run)  # step 1
         if busy is not None:
             return busy
@@ -328,7 +372,7 @@ class TailorRunContinueView(_TailorResumeView):
                 return _budget_refusal(scope)
             handed_over = True
             events = stream.drive(run, token, graph_input, resuming=resuming, paid_retry=paid_retry)
-            return stream.stream_response(events, run=run, token=token, idle_status=run.status)
+            return stream.stream_response(events, run=run, token=token, idle_status=run.status, slot=slot)
         finally:
             if not handed_over:
                 runs.release(run, token, run.status)

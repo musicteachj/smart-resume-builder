@@ -520,6 +520,10 @@ TAILOR_EFFORT = {
 # longest; a bank well past the cap prices about $0.03 more, $0.49 to $0.55, because the preflight then counts the
 # cap's most expensive characters); 24000 put it near $0.75.
 TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
+# Concurrent tailoring streams per process (`apps/ai/tailor/stream.acquire_slot`). Each stream holds one gunicorn
+# request thread for its whole stretch (gthread: 2 workers x 8 threads, see the Dockerfile), and /health needs a free
+# one, so this stays well under the thread count. Past it a start, answer, or continue gets 503 `tailor_busy`.
+TAILOR_STREAMS_PER_PROCESS = _env_int("TAILOR_STREAMS_PER_PROCESS", "4", minimum=1)
 
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.

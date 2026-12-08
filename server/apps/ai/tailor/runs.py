@@ -18,7 +18,9 @@ continue after a dropped connection). Every request that drives a run follows it
    never one read before the claim (another request may have moved the run since), and never
    `run.pending_questions` (a display copy).
 3. Decide "done" from the run as `claim` reloaded it, never from `snap.next == ()` alone: a run is done when
-   `run.status` is done and `run.result_resume_id` is set (`save_result` ran after the `finish` step). An empty
+   `run.status` is done (it is released as done only after `save_result` ran past the `finish` step; its
+   `result_resume_id` is null only if the person deleted the tailored résumé since, and a done run has no
+   checkpoints left, step 10, so it must never be read as a run that never started). An empty
    `next` is also what a thread that never started looks like (no checkpoint at all: `snap.created_at` is None), and
    what a thread looks like when a worker died after a node's writes were saved but before the checkpoint after it
    (`next` is empty while `snap.tasks` lists that finished node). `stretch.stretch_from(snap)` tells these apart.
@@ -70,9 +72,12 @@ continue after a dropped connection). Every request that drives a run follows it
     `DemoLimitReached` like the résumé API, and the run is released as failed with its graph finished. Such a run
     may be retried once the guest has freed space: claim it, see that its graph has finished
     (`stretch.stretch_from(snap)` is empty, so the preflight prices nothing and no model is called) and that it has
-    no `result_resume_id`, then `save_result(run, snap.values)` and release with status done. The start check and the
-    save check are not serialized across a guest's runs (the save locks the run's row, not the user's), so two runs
-    finishing together can pass `DEMO_GUEST_MAX_RESUMES` by one; the résumé API's own create has the same gap.
+    no `result_resume_id`, then `save_result(run, snap.values)` and release with status done. Once a run is released
+    as done with its result saved, its checkpoint thread is deleted (`delete_checkpoints_on_commit`): a done run is
+    read only from its row from then on (step 3), and a run whose save was refused keeps its checkpoints until the
+    retry saves it. The start check and the save check are not serialized across a guest's runs (the save locks the
+    run's row, not the user's), so two runs finishing together can pass `DEMO_GUEST_MAX_RESUMES` by one; the résumé
+    API's own create has the same gap.
 11. The preflight only reads (no reservation is held across a stretch or a pause); each call's own reservation in
     `service._call` is the real guard on the dollar caps, so the no-strand promise is best effort.
 12. A budget refusal inside a stretch (`service._call` refuses a step despite the preflight, step 11): release with
@@ -230,6 +235,14 @@ def delete_checkpoint_thread(sender, instance, **kwargs) -> None:
     thread at once would outlive a deletion that then rolls back; `on_commit` runs it only after the commit (at once
     when no transaction is open), and never when the deletion rolls back."""
     transaction.on_commit(lambda run_id=str(instance.id): _delete_thread(run_id), using=kwargs.get("using"))
+
+
+def delete_checkpoints_on_commit(run: TailorRun) -> None:
+    """Drop a finished run's checkpoint thread once its result is saved and it is released as done (contract step
+    10), after the current transaction commits (at once outside one). Nothing reads a done run's checkpoints: GET reads
+    the row, continue streams the row's result for a done run (step 3), and the save retry only applies to a run with
+    no `result_resume_id`. Frees the guest storage they count toward."""
+    transaction.on_commit(lambda run_id=str(run.id): _delete_thread(run_id))
 
 
 def _delete_thread(run_id: str) -> None:

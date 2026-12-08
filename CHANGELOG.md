@@ -33,10 +33,13 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   without asking answered questions again. A demo guest's questions carry the demo's hand-written sample answer.
   One run per user streams at a time (another start, answer, or continue gets 409 `run_busy`), and a run that
   failed can be continued three times before it asks for a new run. A refused start leaves the bank as it was, and
-  a demo guest's sample answer is offered only for the kind of question it was written for. `/api/ai/tailor-jd` stays until the new
+  a demo guest's sample answer is offered only for the kind of question it was written for. Each server process
+  streams at most `TAILOR_STREAMS_PER_PROCESS` runs at once (default 4), so `/health` always has a thread; past it
+  a start, answer, or continue gets 503 `tailor_busy` ("Tailoring is busy right now. Try again in a minute.") with
+  nothing counted or saved. `/api/ai/tailor-jd` stays until the new
   tailoring screen replaces it.
 - A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
-  says so. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
+  says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
   summary line).
 - A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
   call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of

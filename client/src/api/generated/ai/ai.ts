@@ -697,7 +697,7 @@ export const tailorRunContinue = (
 
 export const getTailorRunContinueMutationKey = () => ['tailorRunContinue'] as const;
 
-export const getTailorRunContinueMutationOptions = <TError = void | TailorError,
+export const getTailorRunContinueMutationOptions = <TError = TailorError | void,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
 ): UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext> => {
 
@@ -726,10 +726,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type TailorRunContinueMutationResult = NonNullable<Awaited<ReturnType<typeof tailorRunContinue>>>
 
-    export type TailorRunContinueMutationError = void | TailorError
+    export type TailorRunContinueMutationError = TailorError | void
     export type TailorRunContinueMutationVariables = {runId: string}
 
-    export const useTailorRunContinue = <TError = void | TailorError,
+    export const useTailorRunContinue = <TError = TailorError | void,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunContinue>>, TError,TailorRunContinueMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof tailorRunContinue>>,

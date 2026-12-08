@@ -220,6 +220,13 @@ paths:
                 type: object
                 additionalProperties: {}
           description: A validation error, a guest cap (`demo_limit`), or `nothing_to_tailor`.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`session_ended`: the account was removed (a demo guest that
+            ended or expired).'
         '409':
           content:
             application/json:
@@ -238,7 +245,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TailorError'
-          description: '`ai_off` or `ai_daily_used` (the budget).'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
   /api/ai/tailor-runs/{run_id}:
     get:
       operationId: tailor_run_retrieve
@@ -331,7 +339,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TailorError'
-          description: '`ai_off` or `ai_daily_used` (the budget).'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
   /api/ai/tailor-runs/{run_id}/continue:
     post:
       operationId: tailor_run_continue
@@ -363,6 +372,13 @@ paths:
             every 10 s while a step runs. The schema is one event as {event, data},
             for the client''s parser. Read the stream with fetch: the generated call
             buffers the whole body.'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`nothing_to_tailor`: a run that never started, with an empty
+            bank.'
         '404':
           description: No such run of yours.
         '409':
@@ -382,7 +398,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TailorError'
-          description: '`ai_off` or `ai_daily_used` (the budget).'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
   /api/auth/delete-account:
     post:
       operationId: delete_account

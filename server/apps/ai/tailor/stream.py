@@ -6,9 +6,13 @@ released even if the body is never read); `bank_for` reads, and if empty fills, 
 only validate, refuse, or hand a claimed run over to these.
 """
 
+import itertools
 import logging
+import threading
+import time
 from contextlib import closing
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.http import StreamingHttpResponse
@@ -60,7 +64,10 @@ def finished(snapshot) -> bool:
 
 
 def is_done(run: TailorRun) -> bool:
-    return run.status == Status.DONE and bool(run.result_resume_id)
+    """Contract step 3. A run is released as done only after `save_result`, so the status is enough; the tailored
+    résumé may have been deleted since (the foreign key is SET_NULL), and a done run has no checkpoints left to tell
+    otherwise, so it must never be read as a run that never started."""
+    return run.status == Status.DONE
 
 
 def shown_questions(questions: list[dict], user) -> list[dict]:
@@ -93,18 +100,86 @@ def _error(exc: BaseException) -> str:
     return sse.event("error", data)
 
 
+# --- stream slots: a cap on concurrent streams per process -------------------------------------------------
+# Each open stream holds one of the process's request threads for its whole stretch (gunicorn gthread: 2 workers x
+# 8 threads, see the Dockerfile), and `/health` needs a free one. TAILOR_STREAMS_PER_PROCESS (default 4) caps them,
+# leaving the other threads for the rest of the app. A slot is taken before anything is counted, claimed, or saved,
+# and given back when the stream ends, the client goes away, a body that was never read is closed, or the request
+# fails before streaming. As a backstop, a slot held past `slot_max_seconds` (a response lost before it was read or
+# closed) is reclaimed by the next `acquire_slot`.
+
+_slots_lock = threading.Lock()
+_slots: dict[int, float] = {}  # slot id -> when it was taken (`_now`)
+_slot_ids = itertools.count(1)
+_now = time.monotonic  # the slots' clock (tests patch it)
+
+
+def slot_max_seconds() -> float:
+    """How long a slot may be held before `acquire_slot` reclaims it as leaked (a response lost before it was read
+    or closed never gives its slot back). Not LEASE_SECONDS: a live stream holds its slot for its whole stretch and
+    renews its lease after every step, so it can legitimately run longer than one lease. The bound is the longest
+    stretch (a run from its start: every step of `stretch.steps("select", 0)`, each up to the longest model timeout)
+    plus one lease as margin, about 800 s + 240 s with today's settings."""
+    calls = len(stretch.steps("select", 0))
+    step = max(settings.AI_TIMEOUT_SECONDS, settings.AI_SIMPLE_TIMEOUT_SECONDS)
+    return calls * step + runs.LEASE_SECONDS
+
+
+class StreamSlot:
+    """One taken slot. `release` is idempotent (and a no-op once the slot was reclaimed as leaked), so every exit
+    path can call it. `handed` is set once a stream body owns it (the body then gives it back); until then the view
+    that took it gives it back."""
+
+    def __init__(self, slot_id: int):
+        self._id = slot_id
+        self.handed = False
+
+    def release(self) -> None:
+        with _slots_lock:
+            _slots.pop(self._id, None)
+
+
+def acquire_slot() -> StreamSlot | None:
+    """A stream slot, or None when TAILOR_STREAMS_PER_PROCESS streams are already open in this process. Slots held
+    longer than `slot_max_seconds` are reclaimed first (logged): no live stream holds one that long."""
+    now = _now()
+    with _slots_lock:
+        stale = [i for i, taken in _slots.items() if now - taken > slot_max_seconds()]
+        for slot_id in stale:
+            del _slots[slot_id]
+        if len(_slots) >= settings.TAILOR_STREAMS_PER_PROCESS:
+            slot = None
+        else:
+            slot_id = next(_slot_ids)
+            _slots[slot_id] = now
+            slot = StreamSlot(slot_id)
+    if stale:
+        logger.warning("Reclaimed %s leaked tailoring stream slot(s)", len(stale))
+    return slot
+
+
+def _reset_slots() -> None:
+    """For tests: every slot free."""
+    with _slots_lock:
+        _slots.clear()
+
+
 class StreamBody:
     """The streaming body. `StreamingHttpResponse` registers its `close`, which the server calls when the response
     ends. Read: closing it closes the heartbeat stream (the reader went away, contract step 13). Never read (a
     failure between the view and the first byte): the driver never started, so its `finally` would never run; the
     lease it was handed is released here instead, with the status the run had (`idle_status`), so continue works at
-    once rather than after LEASE_SECONDS."""
+    once rather than after LEASE_SECONDS. The stream's `slot` is given back when the body ends, raises, or is
+    closed, whichever comes first."""
 
     def __init__(self, events, *, run: TailorRun | None = None, token: str | None = None,
-                 idle_status: str | None = None, heartbeats: bool = True):
+                 idle_status: str | None = None, heartbeats: bool = True, slot: StreamSlot | None = None):
         self._events = events
         self._body = sse.with_heartbeats(events, interval_s=sse.HEARTBEAT_SECONDS) if heartbeats else iter(events)
         self._run, self._token, self._idle_status = run, token, idle_status
+        self._slot = slot
+        if slot is not None:
+            slot.handed = True
         self._started = False
 
     def __iter__(self):
@@ -112,24 +187,35 @@ class StreamBody:
 
     def __next__(self):
         self._started = True
-        return next(self._body)
+        try:
+            return next(self._body)
+        except BaseException:  # the end (StopIteration) or a failure: this request thread is done streaming
+            self._release_slot()
+            raise
+
+    def _release_slot(self) -> None:
+        if self._slot is not None:
+            self._slot.release()
 
     def close(self) -> None:
-        if self._started:
-            close = getattr(self._body, "close", None)
+        try:
+            if self._started:
+                close = getattr(self._body, "close", None)
+                if close is not None:
+                    close()
+                return
+            close = getattr(self._events, "close", None)
             if close is not None:
-                close()
-            return
-        close = getattr(self._events, "close", None)
-        if close is not None:
-            close()  # a generator that never started: nothing runs
-        if self._run is not None:
-            runs.release(self._run, self._token, self._idle_status)
+                close()  # a generator that never started: nothing runs
+            if self._run is not None:
+                runs.release(self._run, self._token, self._idle_status)
+        finally:
+            self._release_slot()
 
 
 def stream_response(events, *, run: TailorRun | None = None, token: str | None = None, idle_status: str | None = None,
-            heartbeats: bool = True) -> StreamingHttpResponse:
-    body = StreamBody(events, run=run, token=token, idle_status=idle_status, heartbeats=heartbeats)
+                    heartbeats: bool = True, slot: StreamSlot | None = None) -> StreamingHttpResponse:
+    body = StreamBody(events, run=run, token=token, idle_status=idle_status, heartbeats=heartbeats, slot=slot)
     response = StreamingHttpResponse(body, content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"
     response["X-Accel-Buffering"] = "no"  # no proxy buffering: each event goes out as it is written
@@ -229,7 +315,9 @@ def drive(run: TailorRun, token: str, graph_input, *, resuming: bool = False, le
         yield _error(exc)
     finally:
         if owned:
-            runs.release(run, token, final_status or Status.FAILED)
+            released = runs.release(run, token, final_status or Status.FAILED)
+            if released and final_status == Status.DONE and run.result_resume_id:
+                runs.delete_checkpoints_on_commit(run)  # contract step 10: the saved result is all that is read now
 
 
 def bank_for(user, resume) -> list[dict]:

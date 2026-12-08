@@ -224,6 +224,23 @@ def _paused(client, owner, resume, model, topics=("terraform",)):
     return events[0][1]["run_id"], events[-1][1]["questions"]
 
 
+def _checkpoint_rows(run_id) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT (SELECT COUNT(*) FROM checkpoints WHERE thread_id = %(t)s)"
+            " + (SELECT COUNT(*) FROM checkpoint_blobs WHERE thread_id = %(t)s)"
+            " + (SELECT COUNT(*) FROM checkpoint_writes WHERE thread_id = %(t)s)", {"t": str(run_id)})
+        return cursor.fetchone()[0]
+
+
+@pytest.fixture(autouse=True)
+def _free_stream_slots():
+    """Each test starts and ends with every per-process stream slot free."""
+    tailor_stream._reset_slots()
+    yield
+    tailor_stream._reset_slots()
+
+
 def _counts(user):
     user.refresh_from_db()
     return user.ai_calls_today, user.ai_calls_this_month
@@ -486,6 +503,7 @@ def test_a_bank_edit_after_pricing_cannot_enlarge_what_the_run_is_sent(api, user
     monkeypatch.setattr(stretch, "preflight_micros", spy)
     monkeypatch.setattr(ledger, "preflight", edit_then_preflight)
     monkeypatch.setattr(runs, "apply_answers", answer_then_edit)
+    monkeypatch.setattr(runs, "delete_checkpoints_on_commit", lambda run: None)  # read the finished state below
     run_id, (question,) = _paused(api, user, resume, model)
     state = _graph_state(run_id).values
     assert state["initial_ids"] == [e["id"] for e in state["entries"]] == priced[0]
@@ -536,10 +554,12 @@ def test_a_run_refused_at_save_is_saved_by_continue(guest, guest_setup, model, s
     run_id = events[0][1]["run_id"]
     run = TailorRun.objects.get(pk=run_id)
     assert (run.status, run.result_resume_id) == ("failed", None)
+    assert _checkpoint_rows(run_id) > 0  # PR #76 item 2: kept until the result is saved
     extra[0].delete()
     events = _events(_continue(client, run_id))
     assert _names(events) == ["result"]
     assert TailorRun.objects.get(pk=run_id).status == "done"
+    assert _checkpoint_rows(run_id) == 0
     assert len(model.calls) == 5
 
 
@@ -768,9 +788,13 @@ def test_openapi_documents_each_stream_route(settings):
     def codes(path, method="post"):
         return set(paths[path][method]["responses"])
 
-    assert codes("/api/ai/tailor-runs") == {"200", "400", "409", "429", "503"}
+    assert codes("/api/ai/tailor-runs") == {"200", "400", "401", "409", "429", "503"}
     assert codes("/api/ai/tailor-runs/{run_id}/answers") == {"200", "400", "404", "409", "429", "503"}
-    assert codes("/api/ai/tailor-runs/{run_id}/continue") == {"200", "404", "409", "429", "503"}
+    assert codes("/api/ai/tailor-runs/{run_id}/continue") == {"200", "400", "404", "409", "429", "503"}
+    for path in ("/api/ai/tailor-runs", "/api/ai/tailor-runs/{run_id}/answers", "/api/ai/tailor-runs/{run_id}/continue"):
+        assert "tailor_busy" in paths[path]["post"]["responses"]["503"]["description"]  # PR #76 item 1
+    session = paths["/api/ai/tailor-runs"]["post"]["responses"]["401"]["content"]["application/json"]["schema"]
+    assert session == {"$ref": "#/components/schemas/TailorError"}
     assert codes("/api/ai/tailor-runs/{run_id}", "get") == {"200", "404"}
     limit = paths["/api/ai/tailor-runs"]["post"]["responses"]["429"]["content"]["application/json"]["schema"]
     assert limit == {"$ref": "#/components/schemas/TailorLimitError"}
@@ -945,3 +969,156 @@ def test_recovering_a_lost_ask_pause_is_free(guest, guest_setup, model, settings
     run = TailorRun.objects.get(pk=run_id)
     assert (run.status, run.failed_continues, run.lease_token) == ("paused", 3, None)
     assert len(model.calls) == 2
+
+
+
+# --- PR #76 high review ------------------------------------------------------------------------------------
+
+def _second_user_client():
+    other = get_user_model().objects.create_user(email="second@example.com", name="Second", password="sup3rSecret!")
+    client = APIClient()
+    client.force_authenticate(user=other)
+    return other, client, Resume.objects.create(user=other, title="Theirs", content=CONTENT)
+
+
+BUSY_DETAIL = "Tailoring is busy right now. Try again in a minute."
+
+
+def test_concurrent_streams_are_capped_per_process(api, user, resume, model, settings):
+    """Item 1: with the cap at 1, a second user's start while a stream runs is 503 `tailor_busy`, not counted, and
+    makes no run; the slot frees when the first stream ends."""
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    other, other_api, theirs = _second_user_client()
+    gate = threading.Event()
+    model.script += [_select(user), _gated(gate, _gaps("terraform"))]
+    chunks = iter(_start(api, resume).streaming_content)
+    assert _next_event(chunks)[0] == "run"
+    busy = _start(other_api, theirs)
+    assert busy.status_code == 503
+    assert busy.json() == {"code": "tailor_busy", "detail": BUSY_DETAIL}  # not `ai_busy`, a guest's own call
+    assert _counts(other) == (0, 0)
+    assert TailorRun.objects.count() == 1 and not BankEntry.objects.filter(user=other).exists()
+    gate.set()
+    assert _names([e for e in map(_parse, chunks) if e])[-1] == "questions"
+    model.script += [_select(other), _gaps("terraform")]
+    assert _names(_events(_start(other_api, theirs)))[-1] == "questions"  # the slot was freed
+
+
+def test_a_disconnect_or_an_unread_body_frees_the_stream_slot(api, user, resume, model, settings):
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    other, other_api, theirs = _second_user_client()
+    gate = threading.Event()
+    model.script += [_select(user), _gated(gate, _gaps("terraform"))]
+    response = _start(api, resume)
+    chunks = iter(response.streaming_content)
+    assert _next_event(chunks)[0] == "run"
+    assert _next_event(chunks)[0] == "step"  # select done; find_gaps is running
+    response.close()  # the client went away; its graph thread finishes the step in progress on its own
+    unread = _start(other_api, theirs)  # the slot is free at once
+    assert unread.status_code == 200
+    unread.close()  # never read: the slot frees again
+    gate.set()
+    _wait_for(_released(TailorRun.objects.get(user=user).pk))
+    model.script += [_select(other), _gaps("terraform")]
+    other_run = TailorRun.objects.get(user=other)
+    assert _names(_events(_continue(other_api, other_run.pk)))[-1] == "questions"
+
+
+def test_answers_with_no_free_slot_save_nothing(api, user, resume, model, settings):
+    run_id, (question,) = _paused(api, user, resume, model)
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    held = tailor_stream.acquire_slot()
+    assert held is not None
+    response = _answers(api, run_id, [{"question_id": question["id"], "has_experience": True, "text": "Yes."}])
+    assert response.status_code == 503 and response.json()["code"] == "tailor_busy"
+    assert response["Retry-After"] == "60"
+    run = TailorRun.objects.get(pk=run_id)
+    assert (run.answers, run.lease_token, run.status) == ({}, None, "paused")
+    assert not BankEntry.objects.filter(kind="fact").exists()
+    held.release()
+    assert tailor_stream.acquire_slot() is not None
+
+
+def test_a_finished_runs_checkpoints_are_deleted(api, user, resume, model):
+    """Item 2: once the result is saved, the run's checkpoint rows go; GET and continue still return it."""
+    run_id, (question,) = _paused(api, user, resume, model)
+    assert _checkpoint_rows(run_id) > 0
+    model.script += [_rewrite(user), FACT_OK, SCORE_OK]
+    events = _events(_answers(api, run_id, [{"question_id": question["id"], "has_experience": False, "text": ""}]))
+    result = events[-1][1]
+    assert _checkpoint_rows(run_id) == 0
+    body = api.get(f"{URL}/{run_id}").json()
+    assert body["status"] == "done" and body["result_resume_id"] == result["result_resume_id"]
+    again = _events(_continue(api, run_id))
+    assert again == [("result", result)]
+
+
+def test_the_storage_check_reads_column_sizes_not_whole_rows(guest):
+    """Item 3: whole-row `pg_column_size(t.*)` detoasts every blob; the stored column sizes don't."""
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as queries:
+        guest_storage_bytes(guest.pk)
+    (sql,) = [q["sql"] for q in queries.captured_queries]
+    assert ".*)" not in sql
+    for column in ("checkpoint", "metadata", "blob", "task_path"):
+        assert f"pg_column_size({column})" in sql or f".{column})" in sql, column
+
+
+def test_a_done_run_whose_resume_was_deleted_is_not_run_again(api, user, resume, model):
+    """Item 2 follow-on: with the checkpoints gone, a done run whose tailored résumé was deleted (the foreign key is
+    SET_NULL) must still read as done, never as a run that never started (which would run every paid step again)."""
+    run_id, (question,) = _paused(api, user, resume, model)
+    model.script += [_rewrite(user), FACT_OK, SCORE_OK]
+    events = _events(_answers(api, run_id, [{"question_id": question["id"], "has_experience": False, "text": ""}]))
+    Resume.objects.filter(pk=events[-1][1]["result_resume_id"]).delete()
+    again = _events(_continue(api, run_id))
+    assert _names(again) == ["result"] and again[0][1]["result_resume_id"] is None
+    assert len(model.calls) == 5
+    assert TailorRun.objects.get(pk=run_id).status == "done"
+
+
+def test_a_body_read_to_its_end_gives_its_slot_back(settings):
+    """Item 1: the end of the body frees the slot even before the server closes the response."""
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    slot = tailor_stream.acquire_slot()
+    body = tailor_stream.StreamBody(iter(["x"]), heartbeats=False, slot=slot)
+    assert tailor_stream.acquire_slot() is None
+    assert list(body) == ["x"]
+    assert tailor_stream.acquire_slot() is not None
+
+
+def test_a_refusal_after_taking_a_slot_gives_it_back(api, user, resume, model, settings):
+    """Item 1: a request that takes a slot and then answers without streaming (a 409, or a finished run's result,
+    which holds the slot only while the view decides) frees it."""
+    run_id, (question,) = _paused(api, user, resume, model)
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    wrong = _answers(api, run_id, [{"question_id": "other", "has_experience": False, "text": ""}])
+    assert wrong.status_code == 409 and wrong.json()["code"] == "questions_changed"
+    questions_only = _continue(api, run_id)
+    assert _names(_events(questions_only)) == ["questions"]
+    held = tailor_stream.acquire_slot()
+    assert held is not None
+    held.release()
+
+
+def test_a_leaked_slot_is_reclaimed_after_the_longest_stretch(settings, monkeypatch):
+    """Re-review P1: a response lost before it was read or closed never gives its slot back. Each slot records when
+    it was taken, and taking a slot reclaims any held longer than the longest stretch can run; a late release of a
+    reclaimed slot frees nothing that belongs to someone else."""
+    settings.TAILOR_STREAMS_PER_PROCESS = 1
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(tailor_stream, "_now", lambda: clock["now"])
+    bound = tailor_stream.slot_max_seconds()
+    assert bound >= runs.LEASE_SECONDS
+    leaked = tailor_stream.acquire_slot()
+    assert leaked is not None
+    clock["now"] += bound - 1
+    assert tailor_stream.acquire_slot() is None  # a long stretch may still be streaming
+    clock["now"] += 2
+    current = tailor_stream.acquire_slot()
+    assert current is not None  # the leaked slot was reclaimed
+    leaked.release()  # late: a no-op
+    assert tailor_stream.acquire_slot() is None  # `current` still holds the only slot
+    current.release()
+    assert tailor_stream.acquire_slot() is not None
