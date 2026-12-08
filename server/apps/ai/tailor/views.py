@@ -50,6 +50,7 @@ whole body and must not be used for streaming, and the axios JWT mutator does no
 attaches the access token and handles a 401 refresh itself.
 """
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -57,8 +58,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from langgraph.types import Command
 from rest_framework import permissions, status
+from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.resumes.throttles import WriteRateThrottle
 
 from .. import ledger
 from ..models import TailorRun
@@ -87,6 +91,7 @@ _CONFLICTS = {
     "questions_changed": "These answers don't match the questions this run is asking. Reload the run to see them.",
     "run_failed": "This run has failed too many times to continue. Please start a new run.",
 }
+WRITES_THROTTLED = "Too many changes in a short time. Try again in a minute."
 OTHER_RUN_BUSY = "Another tailoring run is in progress. Wait for it to finish, then try again."
 STREAMS_BUSY = "Tailoring is busy right now. Try again in a minute."
 # A run released as failed may be continued this many times: each re-runs a paid step at no count.
@@ -379,7 +384,18 @@ class TailorRunContinueView(_TailorResumeView):
 
 
 class TailorRunDetailView(APIView):
+    """GET a run (never throttled); DELETE it (a write: the per-user `writes` throttle, like bank and resume CRUD,
+    with its own 429 copy rather than the AI refusal). Both are the owner's only."""
+
     permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [WriteRateThrottle]  # skips GET (safe methods)
+
+    def handle_exception(self, exc):
+        if isinstance(exc, Throttled):
+            return Response({"code": "rate_limited", "detail": WRITES_THROTTLED},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS,
+                            headers={"Retry-After": str(int(exc.wait or 60))})
+        return super().handle_exception(exc)
 
     @extend_schema(
         operation_id="tailor_run_retrieve",
@@ -392,8 +408,39 @@ class TailorRunDetailView(APIView):
         return Response(TailorRunSerializer({
             "id": run.id,
             "status": run.status,
+            "job_title": run.job_title,
+            "job_description": run.job_description,
+            "created_at": run.created_at,
+            "source_resume_id": run.source_resume_id,
             "steps": run.steps or [],
             "pending_questions": stream.shown_questions(run.pending_questions, request.user),
             "result": run.result or None,
             "result_resume_id": run.result_resume_id,
+            "live": run.lease_until is not None and run.lease_until > timezone.now(),
         }).data)
+
+    @extend_schema(
+        operation_id="tailor_run_destroy",
+        description="Delete a tailoring run that is not running. The tailored resume it saved stays.",
+        responses={
+            204: None,
+            404: _NOT_YOURS,
+            409: OpenApiResponse(TailorErrorSerializer, description="`run_busy`: the run is streaming."),
+            429: OpenApiResponse(TailorErrorSerializer, description="`rate_limited`: too many writes in a short time "
+                                                                    "(the per-user `writes` throttle)."),
+        },
+        tags=["ai"],
+    )
+    def delete(self, request, run_id):
+        _own_run(request, run_id)
+        # The same locks, in the same order, as `runs.claim_live` (the user's row, then the run's), so a delete
+        # and a claim are serialized: a delete never removes a run a stream just took, and no deadlock.
+        with transaction.atomic():
+            get_user_model().objects.select_for_update(no_key=True).filter(pk=request.user.pk).first()
+            run = TailorRun.objects.select_for_update().filter(pk=run_id, user=request.user).first()
+            if run is None:
+                return Response(status=status.HTTP_404_NOT_FOUND)
+            if run.lease_until is not None and run.lease_until > timezone.now():
+                return _conflict("run_busy")
+            run.delete()  # its checkpoint thread goes on commit (`runs.delete_checkpoint_thread`)
+        return Response(status=status.HTTP_204_NO_CONTENT)

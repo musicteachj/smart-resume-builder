@@ -30,13 +30,19 @@ import { StartFreshDialog } from "./StartFreshDialog";
 
 let invalidate: ReturnType<typeof vi.spyOn>;
 
-function renderDialog(mode: "fill" | "replace", onOpenChange = vi.fn()) {
+function renderDialog(mode: "fill" | "replace", onOpenChange = vi.fn(), defaultResumeId?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <StartFreshDialog open mode={mode} entryCount={mode === "fill" ? 0 : 12} onOpenChange={onOpenChange} />
+        <StartFreshDialog
+          open
+          mode={mode}
+          entryCount={mode === "fill" ? 0 : 12}
+          onOpenChange={onOpenChange}
+          defaultResumeId={defaultResumeId}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -64,6 +70,20 @@ describe("StartFreshDialog", () => {
     await userEvent.click(within(dialog).getByRole("radio", { name: "Staff Engineer" }));
     await userEvent.click(replace);
     expect(mocks.replace).toHaveBeenCalledWith({ data: { resume_id: "r2" } });
+  });
+
+  it("preselects the resume it was opened for, and still waits for the confirm", async () => {
+    const { dialog } = renderDialog("replace", vi.fn(), "r2");
+    expect(within(dialog).getByRole("radio", { name: "Staff Engineer" })).toBeChecked();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Replace 12 entries" }));
+    expect(mocks.replace).toHaveBeenCalledWith({ data: { resume_id: "r2" } });
+  });
+
+  it("ignores a preselected resume that isn't in the list", () => {
+    const { dialog } = renderDialog("replace", vi.fn(), "gone");
+    expect(within(dialog).getByRole("radio", { name: "Backend Engineer" })).not.toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "Staff Engineer" })).not.toBeChecked();
   });
 
   it("closes once the bank is replaced", async () => {

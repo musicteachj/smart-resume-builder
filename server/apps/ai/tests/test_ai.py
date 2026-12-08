@@ -10,7 +10,6 @@ from apps.ai.service import AIServiceError
 
 IMPROVE = "/api/ai/improve-bullet"
 SUMMARY = "/api/ai/generate-summary"
-TAILOR = "/api/ai/tailor-jd"
 COVER_LETTER = "/api/ai/cover-letter"
 ATS_CHECK = "/api/ai/ats-check"
 
@@ -42,16 +41,13 @@ def test_generate_summary_happy_path(auth_client, content):
 
 
 @pytest.mark.django_db
-def test_tailor_jd_happy_path(auth_client, content):
+def test_tailor_jd_route_removed(auth_client, content):
+    """The single-call endpoint is gone (the tailoring workflow replaced it): 404, and nothing is counted."""
     res = auth_client.post(
-        TAILOR, {"content": content, "job_description": "Senior PM, A/B testing, roadmapping"}, format="json"
+        "/api/ai/tailor-jd", {"content": content, "job_description": "Senior PM, A/B testing"}, format="json"
     )
-    assert res.status_code == 200
-    body = res.json()
-    assert body["match_score"] == 82
-    assert "A/B testing" in body["missing_keywords"]
-    assert body["suggestions"][0]["bullet_id"] == "w1::0"
-    assert "ai_usage" in body
+    assert res.status_code == 404
+    assert not AIUsageLog.objects.exists()
 
 
 @pytest.mark.django_db
@@ -429,7 +425,6 @@ def test_a_guest_removed_during_a_failing_ai_call_gets_the_ai_error_not_a_500(gu
 _ALL_VIEWS = [
     (IMPROVE, lambda c: {"text": "Led a team."}),
     (SUMMARY, lambda c: {"content": c}),
-    (TAILOR, lambda c: {"content": c, "job_description": "Senior PM"}),
     ("/api/ai/parse-resume", lambda c: {"text": "Maya Chen, Senior Product Designer at Meridian since 2022."}),
     (COVER_LETTER, lambda c: {"content": c, "job_description": "Senior PM"}),
     (ATS_CHECK, lambda c: {"content": c}),

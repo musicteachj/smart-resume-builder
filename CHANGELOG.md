@@ -19,12 +19,12 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   marked as demo seed), and `/api/demo/status` returns a sample job posting. The posting asks for Terraform, which
   the bank lacks, and for a deploy speedup the bank states without a figure. `apps/demo/sample_tailoring.py` holds the
   hand-written answers that go with them.
-- The tailoring engine (`apps/ai/tailor/`, no UI yet): a LangGraph workflow that selects bank entries, asks about gaps
+- The tailoring engine (`apps/ai/tailor/`): a LangGraph workflow that selects bank entries, asks about gaps
   and missing figures, writes a draft where every bullet and skill cites its entry, fact-checks it, and scores it. A
   claim no entry supports is removed, never shipped. Runs pause for the person's answers in Postgres checkpoints.
   `stretch.py` prices each stretch (one pause to the next) at its worst case, so the budget can be checked before
   it starts.
-- The tailoring API (`/api/ai/tailor-runs`, no UI yet): start a run from a resume and a job posting, answer its
+- The tailoring API (`/api/ai/tailor-runs`): start a run from a resume and a job posting, answer its
   questions, or continue it, each streamed as Server-Sent Events (`run`, `step`, `questions`, `result`, `error`, and a
   heartbeat every 10 seconds), plus `GET /api/ai/tailor-runs/<id>` for its status. An empty bank is filled from the
   resume first. A run counts as one AI use when it starts; answering or continuing never counts again and has its own
@@ -36,8 +36,7 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   a demo guest's sample answer is offered only for the kind of question it was written for. Each server process
   streams at most `TAILOR_STREAMS_PER_PROCESS` runs at once (default 4), so `/health` always has a thread; past it
   a start, answer, or continue gets 503 `tailor_busy` ("Tailoring is busy right now. Try again in a minute.") with
-  nothing counted or saved. `/api/ai/tailor-jd` stays until the new
-  tailoring screen replaces it.
+  nothing counted or saved.
 - The Experience bank page (`/bank`), with "Resumes" and "Experience bank" links in the app header. Entries are grouped
   by kind (roles, projects, skills, education, facts) with a kind filter, and each says where it came from (copied
   from a resume, your answer while tailoring for a job, the demo's sample, or added or edited by you). Facts sit
@@ -52,6 +51,32 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 - A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
   call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
   268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).
+- Delete a tailoring run (`DELETE /api/ai/tailor-runs/<id>`): a run that is not running is removed with its saved
+  workflow state, and the tailored resume it saved stays. A run that is streaming answers 409. Open to demo guests;
+  deleting counts toward the per-user `writes` limit (a throttled delete answers 429 `rate_limited`).
+  `GET /api/ai/tailor-runs/<id>` now also returns the job title, the posting, when the run started, its source
+  resume, and `live` (true while a step is still running on the server).
+
+### Changed
+
+- "Tailor to job description" is now its own page (`/resumes/:id/tailor`), built from the experience bank. The
+  editor's AI menu saves your edits, then opens it. A steps rail shows the run as it streams (pick experience, find
+  gaps, your answers, write, fact-check, score), and each finished step is announced to screen readers. The run stops
+  to ask about gaps, missing numbers, and claims that don't match the bank; a demo guest's questions come with an
+  editable sample answer, and typed answers are kept for the browser session. The result is saved as a new resume
+  ("Tailored: <job title>"), shown with its match score, what the fact-check fixed or removed, and a preview whose
+  lines cite their bank entries (hover or focus a numbered marker to see the entry). A reload picks the run up again
+  (waiting first if a step is still running on the server), a dropped connection offers Continue at no extra
+  credit, and "Start over" deletes the run after a confirm. A demo
+  guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
+  resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
+
+### Removed
+
+- `/api/ai/tailor-jd`, the old single-call tailoring endpoint. The tailoring workflow replaces it; the service call
+  stays as the eval baseline.
+- The old tailor modal (score, keyword chips, and bullet suggestions applied to the open resume), replaced by the
+  tailoring page.
 
 ## [1.1.0] - 2026-12-05
 

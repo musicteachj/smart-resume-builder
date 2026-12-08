@@ -26,6 +26,8 @@ interface StartFreshDialogProps {
   entryCount: number;
   /** A fill found the bank already has entries (filled elsewhere): the dialog closed and nothing was copied. */
   onAlreadyFilled?: () => void;
+  /** The resume to preselect each time the dialog opens (the tailoring page offers its own resume). */
+  defaultResumeId?: string;
 }
 
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
@@ -34,25 +36,32 @@ const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
  * Pick a resume to copy into the bank (a plain copy, no AI). In "replace" mode this is also the confirmation: it says
  * what will be deleted, and nothing happens until a resume is chosen and the destructive button pressed.
  */
-export function StartFreshDialog({ open, onOpenChange, mode, entryCount, onAlreadyFilled }: StartFreshDialogProps) {
+export function StartFreshDialog({
+  open,
+  onOpenChange,
+  mode,
+  entryCount,
+  onAlreadyFilled,
+  defaultResumeId,
+}: StartFreshDialogProps) {
   const queryClient = useQueryClient();
   const groupId = useId();
   const resumes = useListResumes({ query: { enabled: open } });
   const fill = useBankFillFromResume();
   const replace = useBankReplaceFromResume();
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useState(defaultResumeId ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const list = resumes.data ?? [];
-  // A single resume is chosen for you.
-  const chosen = picked || (list.length === 1 ? list[0]!.id : "");
+  // A single resume is chosen for you. A preselected resume counts only while it is in the list.
+  const chosen = list.some((r) => r.id === picked) ? picked : list.length === 1 ? list[0]!.id : "";
 
   // Each opening starts clear.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setPicked("");
+      setPicked(defaultResumeId ?? "");
       setError("");
     }
   }

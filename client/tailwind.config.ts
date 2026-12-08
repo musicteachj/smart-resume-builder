@@ -91,6 +91,8 @@ export default {
       },
       animation: {
         "fade-in-up": "fade-in-up 0.4s cubic-bezier(0.16, 1, 0.3, 1) both",
+        // Small surfaces that open on hover or focus (the source popover): within the 150 to 300 ms micro range.
+        "fade-in-up-fast": "fade-in-up 0.2s cubic-bezier(0.16, 1, 0.3, 1) both",
       },
     },
   },

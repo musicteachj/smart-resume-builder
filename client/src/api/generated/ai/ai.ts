@@ -37,8 +37,6 @@ import type {
   ParseResumeResponse,
   TailorAnswers,
   TailorError,
-  TailorJDRequest,
-  TailorJDResponse,
   TailorLimitError,
   TailorRun,
   TailorRunAnswers400,
@@ -395,71 +393,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getParseResumeMutationOptions(options), queryClient);
     }
     /**
- * Base for AI endpoints: auth required + a per-user burst throttle (complements
- * the per-user daily/monthly quota in usage.py).
- */
-export const tailorJd = (
-    tailorJDRequest: TailorJDRequest,
- options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
-) => {
-
-
-      return customAxios<TailorJDResponse>(
-      {url: `/api/ai/tailor-jd`, method: 'POST',
-      headers: {'Content-Type': 'application/json', },
-      data: tailorJDRequest, signal
-    },
-      options);
-    }
-
-
-
-
-export const getTailorJdMutationKey = () => ['tailorJd'] as const;
-
-export const getTailorJdMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorJd>>, TError,TailorJdMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
-): UseMutationOptions<Awaited<ReturnType<typeof tailorJd>>, TError,TailorJdMutationVariables, TContext> => {
-
-const mutationKey = getTailorJdMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tailorJd>>, TailorJdMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  tailorJd(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type TailorJdMutationResult = NonNullable<Awaited<ReturnType<typeof tailorJd>>>
-    export type TailorJdMutationBody = TailorJDRequest
-    export type TailorJdMutationError = unknown
-    export type TailorJdMutationVariables = {data: TailorJDRequest}
-
-    export const useTailorJd = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorJd>>, TError,TailorJdMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof tailorJd>>,
-        TError,
-        TailorJdMutationVariables,
-        TContext
-      > => {
-      return useMutation(getTailorJdMutationOptions(options), queryClient);
-    }
-    /**
  * Start a tailoring run on the experience bank (filled from the résumé when empty) and stream it to its first pause or its end. Counts as one AI use. A refusal before the stream opens is a JSON error.
  */
 export const tailorRunStart = (
@@ -613,6 +546,68 @@ export function useTailorRunRetrieve<TData = Awaited<ReturnType<typeof tailorRun
 
 
 /**
+ * Delete a tailoring run that is not running. The tailored resume it saved stays.
+ */
+export const tailorRunDestroy = (
+    runId: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ai/tailor-runs/${runId}`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getTailorRunDestroyMutationKey = () => ['tailorRunDestroy'] as const;
+
+export const getTailorRunDestroyMutationOptions = <TError = void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunDestroy>>, TError,TailorRunDestroyMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof tailorRunDestroy>>, TError,TailorRunDestroyMutationVariables, TContext> => {
+
+const mutationKey = getTailorRunDestroyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tailorRunDestroy>>, TailorRunDestroyMutationVariables> = (props) => {
+          const {runId} = props ?? {};
+
+          return  tailorRunDestroy(runId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TailorRunDestroyMutationResult = NonNullable<Awaited<ReturnType<typeof tailorRunDestroy>>>
+
+    export type TailorRunDestroyMutationError = void | TailorError
+    export type TailorRunDestroyMutationVariables = {runId: string}
+
+    export const useTailorRunDestroy = <TError = void | TailorError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tailorRunDestroy>>, TError,TailorRunDestroyMutationVariables, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof tailorRunDestroy>>,
+        TError,
+        TailorRunDestroyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTailorRunDestroyMutationOptions(options), queryClient);
+    }
+    /**
  * Answer every question the run is waiting on (a declined one included), save the answers to the bank, and stream the run to its next pause or its end. Not counted as an AI use.
  */
 export const tailorRunAnswers = (

@@ -149,35 +149,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ParseResumeResponse'
           description: ''
-  /api/ai/tailor-jd:
-    post:
-      operationId: tailor_jd
-      description: |-
-        Base for AI endpoints: auth required + a per-user burst throttle (complements
-        the per-user daily/monthly quota in usage.py).
-      tags:
-      - ai
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TailorJDRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TailorJDRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TailorJDRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TailorJDResponse'
-          description: ''
   /api/ai/tailor-runs:
     post:
       operationId: tailor_run_start
@@ -271,6 +242,39 @@ paths:
           description: ''
         '404':
           description: No such run of yours.
+    delete:
+      operationId: tailor_run_destroy
+      description: Delete a tailoring run that is not running. The tailored resume
+        it saved stays.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '404':
+          description: No such run of yours.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`run_busy`: the run is streaming.'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`rate_limited`: too many writes in a short time (the per-user
+            `writes` throttle).'
   /api/ai/tailor-runs/{run_id}/answers:
     post:
       operationId: tailor_run_answers
@@ -2345,37 +2349,6 @@ components:
       description: |-
         * `untraceable` - untraceable
         * `conflict` - conflict
-    TailorJDRequest:
-      type: object
-      properties:
-        content:
-          $ref: '#/components/schemas/ResumeContent'
-        job_description:
-          type: string
-          maxLength: 8000
-      required:
-      - content
-      - job_description
-    TailorJDResponse:
-      type: object
-      properties:
-        match_score:
-          type: integer
-        missing_keywords:
-          type: array
-          items:
-            type: string
-        suggestions:
-          type: array
-          items:
-            $ref: '#/components/schemas/TailorSuggestion'
-        ai_usage:
-          $ref: '#/components/schemas/AIUsage'
-      required:
-      - ai_usage
-      - match_score
-      - missing_keywords
-      - suggestions
     TailorLimitError:
       oneOf:
       - $ref: '#/components/schemas/TailorError'
@@ -2503,6 +2476,17 @@ components:
           format: uuid
         status:
           $ref: '#/components/schemas/TailorRunStatusEnum'
+        job_title:
+          type: string
+        job_description:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        source_resume_id:
+          type: string
+          format: uuid
+          nullable: true
         steps:
           type: array
           items:
@@ -2519,11 +2503,21 @@ components:
           type: string
           format: uuid
           nullable: true
+        live:
+          type: boolean
+          description: 'True while a stream holds the run (an unexpired lease): a
+            step is still running on the server, so continue and delete would answer
+            409 `run_busy`. Poll until it is false.'
       required:
+      - created_at
       - id
+      - job_description
+      - job_title
+      - live
       - pending_questions
       - result
       - result_resume_id
+      - source_resume_id
       - status
       - steps
     TailorRunEvent:
@@ -2630,24 +2624,6 @@ components:
           questions: '#/components/schemas/TailorQuestionsEvent'
           result: '#/components/schemas/TailorResultEvent'
           error: '#/components/schemas/TailorErrorEvent'
-    TailorSuggestion:
-      type: object
-      properties:
-        bullet_id:
-          type: string
-        current:
-          type: string
-        suggested:
-          type: string
-        adds:
-          type: array
-          items:
-            type: string
-      required:
-      - adds
-      - bullet_id
-      - current
-      - suggested
     TailorUsageLimit:
       type: object
       description: '`_gate`''s 429 for an account over its daily or monthly count

@@ -177,34 +177,16 @@ test.describe("editor", () => {
     // PDF opens the browser's print dialog, which automation can't drive (see the manual checklist).
   });
 
-  test("tailor to a job description (mocked AI)", async ({ page, user }) => {
+  test("Tailor to job description opens the tailoring page", async ({ page, user }) => {
     const resume = await createResumeViaApi(page, user);
     await openEditor(page, resume.id);
 
     await page.getByRole("button", { name: "AI", exact: true }).click();
     await page.getByRole("menuitem", { name: "Tailor to job description" }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await expectAccessible(page, { exclude: [PREVIEW] });
-
-    await dialog.getByRole("textbox", { name: "Job description" }).fill(
-      "We're hiring a platform engineer with Kubernetes, GraphQL, and observability experience to scale our payments stack.",
-    );
-    await dialog.getByRole("button", { name: "Analyze match" }).click();
-    await expect(dialog.getByText("68", { exact: true })).toBeVisible();
-    const keyword = dialog.getByRole("button", { name: "Observability" });
-    await expect(keyword).toHaveAttribute("aria-pressed", "false");
-    await expectAccessible(page, { exclude: [PREVIEW] });
-
-    // Pick the suggested rewrite and a keyword, then apply them here.
-    await dialog.getByRole("button", { name: "Accept" }).click();
-    await keyword.click();
-    await expect(keyword).toHaveAttribute("aria-pressed", "true");
-    await expectAccessible(page, { exclude: [PREVIEW] });
-    await dialog.getByRole("button", { name: "Apply to this résumé" }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.locator(PREVIEW)).toContainText("on Kubernetes, with GraphQL APIs");
-    await expect(page.locator(PREVIEW)).toContainText("Observability");
+    await expect(page).toHaveURL(new RegExp(`/resumes/${resume.id}/tailor$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Tailor to job description" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Job posting" })).toBeVisible();
+    await expectAccessible(page);
   });
 
   test("improve a bullet (mocked AI) and accept it", async ({ page, user }) => {
