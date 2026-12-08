@@ -105,11 +105,10 @@ export const POLL_MS = 3000;
 export const POLL_GIVE_UP_MS = 5 * 60 * 1000;
 
 /**
- * Refusals (`apps/ai/refusals.py`) that stop a started run without ending it. Budget refusals release it paused, so
- * Continue is free; `ai_provider_limit` leaves it failed, so Continue uses one of the run's few retries. Neither
- * counts as a new AI use.
+ * Budget refusals (`apps/ai/refusals.py`) that stop a started run without ending it: the server releases it paused,
+ * so Continue is free. `ai_provider_limit` is not one of them (see `onEvent`): the server releases that run failed.
  */
-const PAUSED_BY_REFUSAL = new Set(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_provider_limit", "ai_busy"]);
+const PAUSED_BY_REFUSAL = new Set(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_busy"]);
 
 const LOAD_FAILED = "We couldn't load your last tailoring run. Continue it, or start over.";
 
@@ -160,6 +159,8 @@ function onEvent(state: State, event: TailorEvent): State {
       if (!state.runId) return { ...state, phase: "idle", error };
       // A budget refusal once the run exists: the server released it paused, and Continue picks it up at no credit.
       if (PAUSED_BY_REFUSAL.has(code)) return { ...state, phase: "interrupted", interruption: "paused", error };
+      // The provider limit is released failed, like a reload restores it: Continue uses one of the run's few retries.
+      if (code === "ai_provider_limit") return { ...state, phase: "interrupted", interruption: "failed", error };
       return { ...state, phase: "error", error };
     }
     case "dropped":

@@ -279,13 +279,20 @@ export function TailorPage() {
                 )}
               </div>
             ) : (
-              <p>
-                <strong className="font-semibold">
-                  {interruption === "failed" ? `It stopped ${step}.` : `It dropped ${step}.`}
-                </strong>{" "}
-                Your answers and the finished steps are saved. Picking up where it stopped doesn't use another AI
-                credit.
-              </p>
+              <div className="space-y-1">
+                {run.error && (
+                  <p role="alert" className="font-semibold">
+                    {errorText(run.error)}
+                  </p>
+                )}
+                <p>
+                  <strong className="font-semibold">
+                    {interruption === "failed" ? `It stopped ${step}.` : `It dropped ${step}.`}
+                  </strong>{" "}
+                  Your answers and the finished steps are saved. Picking up where it stopped doesn't use another AI
+                  credit.
+                </p>
+              </div>
             )}
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -454,13 +461,17 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
   useEffect(() => {
     if (getValues("posting") !== posting) reset({ posting });
   }, [posting, getValues, reset]);
-  const { ref: postingRef, ...postingField } = register("posting", {
-    onChange: (e: { target: { value: string } }) => onPostingChange(e.target.value),
-  });
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
   // The file the posting was read from, shown in the upload control in place of "PDF or DOCX".
   const [fileName, setFileName] = useState("");
+  const { ref: postingRef, ...postingField } = register("posting", {
+    // Typing or pasting only: setValue (a file's text) doesn't fire this, so the name stays for an upload.
+    onChange: (e: { target: { value: string } }) => {
+      setFileName("");
+      onPostingChange(e.target.value);
+    },
+  });
   const [freshOpen, setFreshOpen] = useState(false);
   const notice = useRef<HTMLDivElement>(null);
   const freshClosed = useRef(false);

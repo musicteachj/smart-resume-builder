@@ -246,6 +246,18 @@ describe("TailorPage", () => {
     expect(input.closest("label")).not.toHaveTextContent("PDF or DOCX");
   });
 
+  it("clears the file's name when the user edits the posting text", async () => {
+    mocks.extract.mockResolvedValue("Platform Engineer at Northgate Logistics.");
+    renderPage();
+    const input = screen.getByLabelText("Upload a PDF or DOCX of the posting");
+    await userEvent.upload(input, new File(["%PDF"], "northgate-posting.pdf", { type: "application/pdf" }));
+    expect(await screen.findByRole("textbox", { name: "Job posting" })).toHaveValue("Platform Engineer at Northgate Logistics.");
+    expect(input.closest("label")).toHaveTextContent("northgate-posting.pdf");
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), " More.");
+    expect(input.closest("label")).not.toHaveTextContent("northgate-posting.pdf");
+    expect(input.closest("label")).toHaveTextContent("PDF or DOCX");
+  });
+
   it("shows why a file couldn't be read", async () => {
     mocks.extract.mockRejectedValue(new Error("That PDF has no text. It may be a scan."));
     renderPage();
@@ -622,7 +634,7 @@ describe("TailorPage", () => {
     },
   );
 
-  it.each(["ai_daily_used", "ai_provider_limit", "ai_busy"])(
+  it.each(["ai_daily_used", "ai_busy"])(
     "keeps Continue as the primary action after a refusal (%s) that passes",
     async (code) => {
       await startRun();
@@ -632,6 +644,17 @@ describe("TailorPage", () => {
       expect(main.getByRole("link", { name: "Back to the editor" })).not.toHaveClass("bg-accent");
     },
   );
+
+  it("shows the provider limit as a failed stop: detail, Continue, and an Interrupted rail", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "error", code: "ai_provider_limit", detail: "The AI service is at its limit." }));
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("alert")).toHaveTextContent("The AI service is at its limit.");
+    expect(main.getByText(/^It stopped/)).toBeInTheDocument();
+    expect(main.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    expect(within(rail()).getByText("Interrupted")).toBeInTheDocument();
+  });
 
   it("keeps Continue for a restored pause, whose refusal isn't known", async () => {
     sessionStorage.setItem(runKey("res-1"), "run-1");
@@ -645,7 +668,7 @@ describe("TailorPage", () => {
   it("doesn't mark a step interrupted when a refusal paused the run", async () => {
     await startRun();
     act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
-    act(() => emit({ type: "step", step: "find_gaps", summary: "Found nothing to ask" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "No gaps found" }));
     act(() => emit({ type: "step", step: "rewrite", summary: "Wrote draft 1: 1 role, 4 bullets, 4 skills" }));
     act(() => emit({ type: "error", code: "ai_daily_used", detail: "Today's live AI budget for the demo is used up." }));
     expect(within(rail()).queryByText("Interrupted")).not.toBeInTheDocument();
@@ -659,7 +682,7 @@ describe("TailorPage", () => {
   it("pairs the tablet bar's step with its own status after a drop, not the last step's summary", async () => {
     await startRun();
     act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
-    act(() => emit({ type: "step", step: "find_gaps", summary: "Found nothing to ask" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "No gaps found" }));
     act(() => emit({ type: "step", step: "rewrite", summary: "Wrote draft 1: 1 role, 4 bullets, 4 skills" }));
     act(() => emit({ type: "dropped" }));
     const progress = screen.getByRole("region", { name: "Progress" });

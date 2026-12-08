@@ -181,7 +181,7 @@ describe("useTailorRun", () => {
     expect(result.current.error).toEqual({ code: "run_failed", detail: "This run has failed too many times." });
   });
 
-  it.each(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_provider_limit", "ai_busy"])(
+  it.each(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_busy"])(
     "treats a budget refusal (%s) on a started run as paused: the server copy, and Continue later",
     (code) => {
       const { result } = setup();
@@ -193,6 +193,16 @@ describe("useTailorRun", () => {
       expect(result.current.error?.detail).toBe("Today's demo AI budget is used up.");
     },
   );
+
+  it("treats the provider limit on a started run as failed, like a restored run, with the server copy", () => {
+    const { result } = setup();
+    act(() => result.current.start("posting"));
+    act(() => emit({ type: "run", runId: "run-1" }));
+    act(() => emit({ type: "error", code: "ai_provider_limit", detail: "The AI service is at its limit." }));
+    expect(result.current.phase).toBe("interrupted");
+    expect(result.current.interruption).toBe("failed");
+    expect(result.current.error?.detail).toBe("The AI service is at its limit.");
+  });
 
   it("refreshes the bank when a run starts and when it pauses on questions", () => {
     const { result } = setup();

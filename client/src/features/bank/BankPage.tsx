@@ -171,7 +171,15 @@ export function BankPage() {
             <Button variant="secondary" onClick={() => openFresh("replace")}>
               <RefreshCw className="h-4 w-4" aria-hidden /> Start fresh from a resume
             </Button>
-            <Button onClick={() => openForm(null)} disabled={full} aria-describedby={full ? FULL_NOTE_ID : undefined}>
+            <Button
+              onClick={() => {
+                // aria-disabled, not disabled: the dialog returns focus here, and a disabled button can't take it.
+                if (!full) openForm(null);
+              }}
+              aria-disabled={full ? "true" : undefined}
+              aria-describedby={full ? FULL_NOTE_ID : undefined}
+              className={full ? "cursor-not-allowed opacity-50" : undefined}
+            >
               <Plus className="h-4 w-4" aria-hidden /> Add entry
             </Button>
           </div>

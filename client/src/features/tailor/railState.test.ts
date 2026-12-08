@@ -79,7 +79,7 @@ describe("railState", () => {
   });
 
   it("says nothing was asked when the run went straight to writing", () => {
-    const rail = view({ phase: "running", steps: [s("select"), s("find_gaps", "Found nothing to ask")] });
+    const rail = view({ phase: "running", steps: [s("select"), s("find_gaps", "No gaps found")] });
     expect(rail.current).toBe(3);
     expect(rail.states[2]).toBe("skipped");
     expect(rail.summaries[2]).toBe("Nothing to ask");
@@ -88,7 +88,7 @@ describe("railState", () => {
   it("follows the rewrite loop: rewrite, fact-check, ask, rewrite again", () => {
     const steps = [
       s("select"),
-      s("find_gaps", "Found nothing to ask"),
+      s("find_gaps", "No gaps found"),
       s("rewrite", "Wrote draft 1: 1 role, 4 bullets, 4 skills"),
       s("fact_check", "Flagged 1 claim, 1 question to ask"),
     ];
@@ -97,7 +97,7 @@ describe("railState", () => {
     expect(paused.states[2]).toBe("paused");
     expect(paused.summaries[3]).toBe("Wrote draft 1: 1 role, 4 bullets, 4 skills");
     // The conflict came from the fact-check, so Find gaps keeps the server's words.
-    expect(paused.summaries[1]).toBe("Found nothing to ask");
+    expect(paused.summaries[1]).toBe("No gaps found");
 
     const answered = [...steps, s("ask", "Got answers to 1 of 1 question")];
     const rewriting = view({ phase: "running", steps: answered });
@@ -181,7 +181,7 @@ describe("railState", () => {
   });
 
   describe("the compact (tablet) progress line", () => {
-    const wrote = [s("select"), s("find_gaps", "Found nothing to ask"), s("rewrite", "Wrote draft 1: 1 role, 4 bullets, 4 skills")];
+    const wrote = [s("select"), s("find_gaps", "No gaps found"), s("rewrite", "Wrote draft 1: 1 role, 4 bullets, 4 skills")];
 
     it("pairs the running step with its own line, not the previous step's summary", () => {
       expect(view({ phase: "running", steps: [s("select", "Picked 12 of 22 entries")] }).progress).toEqual({

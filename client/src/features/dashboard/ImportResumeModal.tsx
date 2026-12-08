@@ -114,10 +114,9 @@ export function ImportResumeModal({
       {step === "review" && parsedContent ? (
         <div className="space-y-4">
           <div className="max-h-[50vh] overflow-auto rounded-md border border-border bg-white">
-            <div className="mx-auto" style={{ width: 816 * 0.62 }}>
-              <div className="pointer-events-none origin-top-left" style={{ width: 816, transform: "scale(0.62)" }}>
-                <ResumeDocument content={parsedContent} template="classic" />
-              </div>
+            {/* 816px = 8.5in Letter at 96dpi. `zoom` (unlike transform) shrinks the layout box, so nothing scrolls sideways. */}
+            <div className="pointer-events-none mx-auto" style={{ width: 816, zoom: 0.62 }}>
+              <ResumeDocument content={parsedContent} template="classic" />
             </div>
           </div>
           {error && (

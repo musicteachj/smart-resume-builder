@@ -63,6 +63,17 @@ describe("CoverLetterEditor", () => {
     expect(screen.queryByText("first.pdf")).not.toBeInTheDocument();
   });
 
+  it("clears the file's name when the user edits the job description text", async () => {
+    extract.mockResolvedValueOnce("We need a product manager.");
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText("Upload job description file"), {
+      target: { files: [new File(["x"], "first.pdf", { type: "application/pdf" })] },
+    });
+    expect(await screen.findByText("first.pdf")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Job description"), { target: { value: "Something else entirely." } });
+    expect(screen.queryByText("first.pdf")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     generate.mockReset();
     create.mockReset();

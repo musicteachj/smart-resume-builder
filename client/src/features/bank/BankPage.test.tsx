@@ -207,10 +207,24 @@ describe("BankPage", () => {
     renderPage();
     const note = screen.getByText("Your bank is full (200 entries). Delete some to add more.");
     const add = screen.getByRole("button", { name: "Add entry" });
-    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute("aria-disabled", "true");
     expect(add).toHaveAccessibleDescription("Your bank is full (200 entries). Delete some to add more.");
     expect(note).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start fresh from a resume" })).toBeEnabled();
+  });
+
+  it("keeps a full bank's Add entry focusable and inert on click", async () => {
+    mocks.list = {
+      data: Array.from({ length: 200 }, (_, i) => ({ ...base, id: `s${i}`, kind: "skill" as const, title: `Skill ${i}` })),
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    const add = screen.getByRole("button", { name: "Add entry" });
+    add.focus();
+    expect(add).toHaveFocus();
+    await userEvent.click(add);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows no full note below 200 entries", () => {
@@ -248,7 +262,7 @@ describe("BankPage", () => {
     refreshedList(); // the refusal asked for the true count
     mocks.list = at(200);
     rerenderPage();
-    expect(screen.getByRole("button", { name: "Add entry", hidden: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add entry", hidden: true })).toHaveAttribute("aria-disabled", "true");
     // A delete (anywhere) brings it to 199: Add entry is on again and no one says the bank is full.
     mocks.list = at(199);
     rerenderPage();

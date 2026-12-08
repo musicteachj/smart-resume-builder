@@ -142,7 +142,10 @@ export function CoverLetterEditor({ resumeId, letter, onSaved, onBack, onDirtyCh
           <Textarea
             id={jdId}
             value={jd}
-            onChange={(e) => setJd(e.target.value)}
+            onChange={(e) => {
+              setJd(e.target.value);
+              setFileName(""); // the text is the user's now, not the file's
+            }}
             rows={9}
             placeholder="Paste the full job description here…"
           />
