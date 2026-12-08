@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,9 +17,9 @@ function signIn(user: Record<string, unknown>) {
   useAuthStore.setState({ status: "authenticated", accessToken: "a", user: { ai_usage: usage, ...user } as never });
 }
 
-const renderHeader = () =>
+const renderHeader = (path = "/dashboard") =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <AppHeader />
     </MemoryRouter>,
   );
@@ -51,5 +51,17 @@ describe("AppHeader", () => {
 
     await userEvent.click(screen.getByRole("menuitem", { name: "Sign out and end demo" }));
     expect(await screen.findByRole("dialog", { name: "End your demo?" })).toBeInTheDocument();
+  });
+
+  it("links to Resumes and the Experience bank, marking the current page", () => {
+    signIn({ id: 1, email: "maya@example.com", name: "Maya Chen", is_guest: false });
+    renderHeader("/bank");
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const resumes = within(nav).getByRole("link", { name: "Resumes" });
+    const bank = within(nav).getByRole("link", { name: "Experience bank" });
+    expect(resumes).toHaveAttribute("href", "/dashboard");
+    expect(bank).toHaveAttribute("href", "/bank");
+    expect(bank).toHaveAttribute("aria-current", "page");
+    expect(resumes).not.toHaveAttribute("aria-current");
   });
 });

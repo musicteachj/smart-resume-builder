@@ -45,7 +45,7 @@ Stage 1 doesn't depend on code, so it can run alongside Stage 2 if James prefers
 
 **Branches and PRs (James, 2026-12-07):** each stage gets its own branch from the up-to-date `dev`, started only after
 the previous stage's PR is merged, and ends with an independent review and its own PR into `dev`; no stacked PRs
-and no single large PR. Stage 5 is likely to ship as two PRs (the bank page, then the tailoring page).
+and no single large PR. Stage 5 ships as two PRs: 5a, the bank page (Task 10 plus Task 13's `bank.spec.ts`), then 5b, the tailoring page (Tasks 11 and 12 plus Task 13's `tailor.spec.ts` and the `tailor-jd` mock removal).
 
 **Visual review before Stage 6 (James, 2026-12-07):** after Stage 5 merges and before Stage 6 starts, Claude does a
 visual walkthrough of the entire site in a real browser (desktop and tablet widths, light and dark, AI mocked),
@@ -240,9 +240,9 @@ def test_saver_roundtrip_and_delete_thread():
 
 **Interfaces:** Consumes the Orval hooks generated in Task 2 (`useBankEntriesList`, `useBankEntriesCreate`, `useBankEntriesPartialUpdate`, `useBankEntriesDestroy`, `useBankReplaceFromResume`; use the exact generated names).
 
-- [ ] **Step 1: Write failing tests:** renders entries grouped by kind with provenance text; edit saves via PATCH; delete asks for confirmation; "Start fresh" requires confirmation and calls replace; `bank_full` shows friendly copy.
-- [ ] **Step 2:** Run; FAIL. **Step 3:** Implement per the chosen mockup. **Step 4:** `npm run test:client`, `lint`, `typecheck`; PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write failing tests:** renders entries grouped by kind with provenance text; edit saves via PATCH; delete asks for confirmation; "Start fresh" requires confirmation and calls replace; `bank_full` shows friendly copy.
+- [x] **Step 2:** Run; FAIL. **Step 3:** Implement per the chosen mockup. **Step 4:** `npm run test:client`, `lint`, `typecheck`; PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 11: Client: the SSE stream reader
 

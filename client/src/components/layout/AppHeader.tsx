@@ -1,6 +1,6 @@
 import { LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 
 import { Brand } from "@/components/layout/Brand";
 import {
@@ -15,8 +15,14 @@ import { UsagePill } from "@/components/ui/UsagePill";
 import { useSignOut } from "@/features/auth/useSignOut";
 import { EndDemoDialog } from "@/features/demo/EndDemoDialog";
 import { initials } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
+
+const NAV = [
+  { to: "/dashboard", label: "Resumes" },
+  { to: "/bank", label: "Experience bank" },
+];
 
 export function AppHeader() {
   const user = useAuthStore((s) => s.user);
@@ -39,12 +45,33 @@ export function AppHeader() {
   return (
     <header className="sticky top-0 z-header border-b border-border bg-background/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <Link
-          to="/dashboard"
-          className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          <Brand />
-        </Link>
+        <div className="flex items-center">
+          <Link
+            to="/dashboard"
+            className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            <Brand />
+          </Link>
+          <nav aria-label="Main" className="ml-7 flex h-16 gap-1">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  cn(
+                    "relative flex items-center px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    // The active page gets a 2px accent rule along the header's bottom edge.
+                    isActive
+                      ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent"
+                      : "text-muted-foreground hover:text-foreground",
+                  )
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
 
         <div className="flex items-center gap-4">
           {user?.ai_usage && !isGuest && (
