@@ -14,7 +14,7 @@ import { useAuthStore } from "@/stores/auth";
 
 const BENEFITS: [string, string][] = [
   ["AI that sharpens, not pads.", "Rewrite any bullet for impact and metrics in one click."],
-  ["Tailored to the job.", "Match your resume to a description and see your ATS score."],
+  ["Tailored to the job.", "Build a version for the job from your experience bank, with a source for every claim."],
   ["Always export-ready.", "Clean, parser-safe PDFs that look right every time."],
 ];
 

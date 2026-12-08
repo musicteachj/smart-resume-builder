@@ -22,8 +22,6 @@ from .serializers import (
     ImproveBulletResponseSerializer,
     ParseResumeRequestSerializer,
     ParseResumeResponseSerializer,
-    TailorJDRequestSerializer,
-    TailorJDResponseSerializer,
 )
 from .refusals import refusal
 from .service import AIBudgetRefusedError, AIProviderLimitError, AIRefusedError, AIServiceError
@@ -175,35 +173,6 @@ class GenerateSummaryView(_AIView):
 
         record_usage(user, "generate-summary", input_length=len(str(content)), output_length=len(summary), success=True)
         return Response({"summary": summary, "ai_usage": usage_snapshot(user)})
-
-
-class TailorJDView(_AIView):
-    @extend_schema(
-        operation_id="tailor_jd",
-        request=TailorJDRequestSerializer,
-        responses=TailorJDResponseSerializer,
-        tags=["ai"],
-    )
-    def post(self, request):
-        req = TailorJDRequestSerializer(data=request.data)
-        req.is_valid(raise_exception=True)
-        user = request.user
-        over, reservation = _gate(user)
-        if over is not None:
-            return over
-
-        content = req.validated_data["content"]
-        jd = req.validated_data["job_description"]
-        in_len = len(jd) + len(str(content))
-        try:
-            with refund_on_failure(user, reservation):
-                result = service.tailor_to_jd(content, jd, visitor_id=_visitor_id(user))
-        except AIServiceError as exc:
-            record_usage(user, "tailor-jd", input_length=in_len, output_length=0, success=False)
-            return _ai_error(exc, "tailor-jd")
-
-        record_usage(user, "tailor-jd", input_length=in_len, output_length=len(str(result)), success=True)
-        return Response({**result, "ai_usage": usage_snapshot(user)})
 
 
 class ParseResumeView(_AIView):

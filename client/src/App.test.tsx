@@ -20,6 +20,8 @@ vi.mock("@/features/demo/useDemoStatus", () => ({
   }),
 }));
 
+vi.mock("@/features/tailor/TailorPage", () => ({ TailorPage: () => <p>Tailoring page</p> }));
+
 import App from "./App";
 
 function renderAppAt(path: string) {
@@ -56,5 +58,15 @@ describe("App in demo mode", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "The resume that writes itself well." }),
     ).toBeInTheDocument();
+  });
+
+  it("opens the tailoring page for a signed-in visitor", async () => {
+    useAuthStore.setState({
+      status: "authenticated",
+      accessToken: "a",
+      user: { id: 7, email: "guest-abc@demo.invalid", name: "Demo guest", is_guest: true } as never,
+    });
+    renderAppAt("/resumes/r1/tailor");
+    expect(await screen.findByText("Tailoring page")).toBeInTheDocument();
   });
 });

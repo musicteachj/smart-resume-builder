@@ -100,10 +100,18 @@ class TailorResultSerializer(serializers.Serializer):
 class TailorRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     status = serializers.ChoiceField(choices=TailorRun.Status.choices)
+    job_title = serializers.CharField(allow_blank=True)
+    job_description = serializers.CharField()
+    created_at = serializers.DateTimeField()
+    source_resume_id = serializers.UUIDField(allow_null=True)
     steps = TailorStepSerializer(many=True)
     pending_questions = TailorQuestionSerializer(many=True)
     result = TailorResultSerializer(allow_null=True)
     result_resume_id = serializers.UUIDField(allow_null=True)
+    live = serializers.BooleanField(
+        help_text="True while a stream holds the run (an unexpired lease): a step is still running on the server, so "
+                  "continue and delete would answer 409 `run_busy`. Poll until it is false."
+    )
 
 
 class TailorErrorSerializer(serializers.Serializer):

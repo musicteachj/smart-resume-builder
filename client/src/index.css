@@ -9,6 +9,9 @@
  * Values are HSL triplets consumed by tailwind.config.ts via hsl(var(--token)).
  */
 @layer base {
+  /* .theme-light keeps the light tokens inside it in dark mode: the tailored resume preview stays light, like the
+     document in the editor. (Listed first: src/test/tokenContrast.test.ts reads the ":root {" block.) */
+  .theme-light,
   :root {
     --background: 40 27% 98%; /* #FBFAF8 warm paper */
     --surface: 0 0% 100%; /* #FFFFFF */

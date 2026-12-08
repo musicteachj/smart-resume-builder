@@ -32,6 +32,7 @@ const DashboardPage = lazy(() =>
 );
 const BankPage = lazy(() => import("@/features/bank/BankPage").then((m) => ({ default: m.BankPage })));
 const EditorPage = lazy(() => import("@/features/editor/EditorPage").then((m) => ({ default: m.EditorPage })));
+const TailorPage = lazy(() => import("@/features/tailor/TailorPage").then((m) => ({ default: m.TailorPage })));
 
 function App() {
   const { pathname } = useLocation();
@@ -71,8 +72,9 @@ function App() {
                   <Route path="/account" element={<AccountPage />} />
                 </Route>
               </Route>
-              {/* Editor is full-screen with its own top bar (no app header). */}
+              {/* Editor and tailoring are full-screen with their own top bars (no app header). */}
               <Route path="/resumes/:id" element={<EditorPage />} />
+              <Route path="/resumes/:id/tailor" element={<TailorPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />

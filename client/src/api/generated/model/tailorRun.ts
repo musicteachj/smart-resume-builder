@@ -13,9 +13,16 @@ import type { TailorStep } from './tailorStep';
 export interface TailorRun {
   id: string;
   status: TailorRunStatusEnum;
+  job_title: string;
+  job_description: string;
+  created_at: string;
+  /** @nullable */
+  source_resume_id: string | null;
   steps: TailorStep[];
   pending_questions: TailorQuestion[];
   result: TailorResult | null;
   /** @nullable */
   result_resume_id: string | null;
+  /** True while a stream holds the run (an unexpired lease): a step is still running on the server, so continue and delete would answer 409 `run_busy`. Poll until it is false. */
+  live: boolean;
 }

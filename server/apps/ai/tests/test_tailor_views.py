@@ -1122,3 +1122,102 @@ def test_a_leaked_slot_is_reclaimed_after_the_longest_stretch(settings, monkeypa
     assert tailor_stream.acquire_slot() is None  # `current` still holds the only slot
     current.release()
     assert tailor_stream.acquire_slot() is not None
+
+
+# --- delete a run (R36) and the run detail's extra fields (R37) ---------------------------------------------
+
+def test_the_run_detail_has_the_posting_the_title_the_time_and_the_source_resume(api, user, resume, model):
+    run_id, _ = _paused(api, user, resume, model)
+    body = api.get(f"{URL}/{run_id}").json()
+    run = TailorRun.objects.get(pk=run_id)
+    assert body["job_title"] == "Platform Engineer at Zephyrcorp." and body["job_description"] == POSTING
+    assert body["source_resume_id"] == str(resume.id)
+    assert datetime.fromisoformat(body["created_at"].replace("Z", "+00:00")) == run.created_at
+    resume.delete()  # the FK is SET_NULL: the run outlives its source résumé
+    assert api.get(f"{URL}/{run_id}").json()["source_resume_id"] is None
+
+
+def test_the_owner_deletes_a_paused_run_and_its_checkpoints(api, user, resume, model):
+    run_id, _ = _paused(api, user, resume, model)
+    assert _checkpoint_rows(run_id) > 0
+    response = api.delete(f"{URL}/{run_id}")
+    assert response.status_code == 204 and not response.content
+    assert not TailorRun.objects.filter(pk=run_id).exists()
+    assert _checkpoint_rows(run_id) == 0
+    assert api.get(f"{URL}/{run_id}").status_code == 404
+
+
+def test_deleting_a_done_run_keeps_the_tailored_resume(api, user, resume, model):
+    run_id, (question,) = _paused(api, user, resume, model)
+    model.script += [_rewrite(user), FACT_OK, SCORE_OK]
+    result = _events(_answers(api, run_id, [{"question_id": question["id"], "has_experience": False,
+                                             "text": ""}]))[-1][1]
+    assert api.delete(f"{URL}/{run_id}").status_code == 204
+    assert not TailorRun.objects.filter(pk=run_id).exists()
+    assert Resume.objects.filter(pk=result["result_resume_id"], user=user).exists()
+
+
+def test_another_users_run_and_a_missing_run_cannot_be_deleted(api, user, resume, model):
+    run_id, _ = _paused(api, user, resume, model)
+    other = get_user_model().objects.create_user(email="o2@example.com", name="Other", password="sup3rSecret!")
+    other_api = APIClient()
+    other_api.force_authenticate(user=other)
+    assert other_api.delete(f"{URL}/{run_id}").status_code == 404
+    assert api.delete(f"{URL}/{uuid.uuid4()}").status_code == 404
+    assert APIClient().delete(f"{URL}/{run_id}").status_code == 401
+    assert TailorRun.objects.filter(pk=run_id).exists() and _checkpoint_rows(run_id) > 0
+
+
+def test_a_run_with_a_live_lease_is_not_deleted(api, user, resume, model):
+    run_id, _ = _paused(api, user, resume, model)
+    TailorRun.objects.filter(pk=run_id).update(lease_until=timezone.now() + timedelta(seconds=60),
+                                                    lease_token=uuid.uuid4())
+    response = api.delete(f"{URL}/{run_id}")
+    assert response.status_code == 409
+    assert response.json() == {"code": "run_busy", "detail": SAME_RUN_BUSY}
+    assert TailorRun.objects.filter(pk=run_id).exists() and _checkpoint_rows(run_id) > 0
+    # An expired lease is a dead worker's: the run can go.
+    TailorRun.objects.filter(pk=run_id).update(lease_until=timezone.now() - timedelta(seconds=1))
+    assert api.delete(f"{URL}/{run_id}").status_code == 204
+
+
+def test_deleting_a_run_frees_a_guests_storage(guest, guest_setup, model):
+    client, resume = guest_setup
+    model.script += [_select(guest), _gaps("terraform")]
+    BankEntry.objects.bulk_create(entries_from_resume(resume))
+    before = guest_storage_bytes(guest.pk)
+    run_id = _events(_start(client, resume))[0][1]["run_id"]
+    assert guest_storage_bytes(guest.pk) > before + len(POSTING)
+    assert client.delete(f"{URL}/{run_id}").status_code == 204
+    assert guest_storage_bytes(guest.pk) == before
+
+
+def test_deleting_a_run_has_the_writes_throttle_and_reading_one_has_none(api, user, resume, model, monkeypatch):
+    """R50: a delete is a write (the per-user `writes` scope bank and resume CRUD use), not an AI request: its own
+    copy when throttled, and `tailor-continue` doesn't count it."""
+    cache.clear()
+    monkeypatch.setattr(SimpleRateThrottle, "THROTTLE_RATES",
+                        {"ai-burst": "10/hour", "tailor-continue": "1/hour", "writes": "2/hour"})
+    run_id, _ = _paused(api, user, resume, model)
+    for _ in range(5):
+        assert api.get(f"{URL}/{run_id}").status_code == 200  # GET is never throttled
+    for _ in range(2):  # past tailor-continue's 1/hour: that scope doesn't apply
+        assert api.delete(f"{URL}/{uuid.uuid4()}").status_code == 404
+    refused = api.delete(f"{URL}/{run_id}")
+    assert refused.status_code == 429
+    assert refused.json() == {"code": "rate_limited", "detail": "Too many changes in a short time. Try again in a minute."}
+    assert int(refused["Retry-After"]) > 0
+    assert TailorRun.objects.filter(pk=run_id).exists()
+    cache.clear()
+
+
+def test_the_run_detail_says_whether_a_stream_still_holds_the_run(api, user, resume, model):
+    """R48: `live` is true only while a lease is held and unexpired (a worker is still running a step)."""
+    run_id, _ = _paused(api, user, resume, model)
+    assert api.get(f"{URL}/{run_id}").json()["live"] is False  # released: no lease
+    TailorRun.objects.filter(pk=run_id).update(status="running", lease_token=uuid.uuid4(),
+                                                    lease_until=timezone.now() + timedelta(seconds=60))
+    body = api.get(f"{URL}/{run_id}").json()
+    assert (body["status"], body["live"]) == ("running", True)
+    TailorRun.objects.filter(pk=run_id).update(lease_until=timezone.now() - timedelta(seconds=1))
+    assert api.get(f"{URL}/{run_id}").json()["live"] is False  # a dead worker's lease: continue can take it

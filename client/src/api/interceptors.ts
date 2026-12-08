@@ -5,7 +5,7 @@ import { isAuthenticated, useAuthStore } from "@/stores/auth";
 import { AXIOS_INSTANCE } from "./axios";
 
 /** A new access token, or why the refresh failed (`ended`: it was a 401, so the session is over). */
-type RefreshResult = { access: string } | { error: unknown; ended: boolean };
+export type RefreshResult = { access: string } | { error: unknown; ended: boolean };
 
 // Single-flight refresh: concurrent 401s share one refresh request.
 let refreshing: Promise<RefreshResult> | null = null;
@@ -30,6 +30,15 @@ async function refreshAccessToken(): Promise<RefreshResult> {
     if (ended) logout({ sessionEnded: wasSignedIn });
     return { error: err, ended };
   }
+}
+
+/** Refresh the access token, sharing one request with any refresh already in flight (the axios
+ * interceptor and the streaming fetch both come through here). */
+export async function refreshAccessTokenOnce(): Promise<RefreshResult> {
+  refreshing = refreshing ?? refreshAccessToken();
+  const result = await refreshing;
+  refreshing = null;
+  return result;
 }
 
 // Public auth endpoints: they never get the Bearer (an expired one would make the server
@@ -68,9 +77,7 @@ export function installAuthInterceptors() {
       const hasSession = useAuthStore.getState().accessToken !== null;
       if (error.response?.status === 401 && original && !original._retry && !isAuthCall && hasSession) {
         original._retry = true;
-        refreshing = refreshing ?? refreshAccessToken();
-        const result = await refreshing;
-        refreshing = null;
+        const result = await refreshAccessTokenOnce();
         if ("access" in result) {
           original.headers.set("Authorization", `Bearer ${result.access}`);
           return AXIOS_INSTANCE(original);

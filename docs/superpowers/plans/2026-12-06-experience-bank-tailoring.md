@@ -252,9 +252,9 @@ def test_saver_roundtrip_and_delete_thread():
 **Interfaces:**
 - Produces `streamTailorRun(req: { kind: "start"; resumeId: string; jobDescription: string } | { kind: "answers"; runId: string; answers: TailorAnswer[] } | { kind: "continue"; runId: string }, onEvent: (e: TailorEvent) => void, signal: AbortSignal): Promise<void>`. `TailorEvent` mirrors Task 7's events plus `{type: "run", runId}` (the server sends the run id as the first event of a start). Uses `fetch` with `Authorization: Bearer` from `useAuthStore`; on a 401 before the stream opens, refreshes once through the same single-flight refresh as `api/interceptors.ts` (export it from there), then retries. Non-2xx JSON bodies become `{type: "error", code, detail}` events so `aiErrorMessage` copy applies.
 
-- [ ] **Step 1: Write failing tests** (mocked `fetch` with a `ReadableStream`): parses events split across chunks; ignores heartbeats; 401 then refresh then success; 429 refusal becomes an error event; abort stops reading.
-- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS.
-- [ ] **Step 5: Stop** for review.
+- [x] **Step 1: Write failing tests** (mocked `fetch` with a `ReadableStream`): parses events split across chunks; ignores heartbeats; 401 then refresh then success; 429 refusal becomes an error event; abort stops reading.
+- [x] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS.
+- [x] **Step 5: Stop** for review.
 
 ### Task 12: Client: the tailoring page (replaces `TailorModal`)
 
@@ -268,9 +268,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Consumes `streamTailorRun` (Task 11), `useAiTailorRunsRetrieve` (Orval, Task 7), `sample_job_posting` from demo status (Task 8).
 - `useTailorRun(resumeId)` holds run id, steps, pending questions, result, error; stores the run id in `sessionStorage` (`resumeiq-tailor-run:<resumeId>`) so a reload offers Continue.
 
-- [ ] **Step 1: Write failing tests:** in demo mode the posting is prefilled with the sample; steps appear as events arrive (announced in an `aria-live="polite"` region); a question with `suggested_answer` shows it labeled "Sample answer" and editable; "No, I haven't" sends `has_experience: false`; the removed list renders when present; each result claim exposes its source entry on hover and focus; a reload with a stored run id offers Continue; when the bank has no entry from this resume, the page offers "Start fresh from this resume" (confirm first).
-- [ ] **Step 2:** FAIL. **Step 3:** Implement per the chosen mockup. **Step 4:** `npm run test:client`, `lint`, `typecheck`, `build`; PASS.
-- [ ] **Step 5:** CHANGELOG (Changed: tailoring; Removed: the old tailor modal and `/api/ai/tailor-jd`). **Stop** for review.
+- [x] **Step 1: Write failing tests:** in demo mode the posting is prefilled with the sample; steps appear as events arrive (announced in an `aria-live="polite"` region); a question with `suggested_answer` shows it labeled "Sample answer" and editable; "No, I haven't" sends `has_experience: false`; the removed list renders when present; each result claim exposes its source entry on hover and focus; a reload with a stored run id offers Continue; when the bank has no entry from this resume, the page offers "Start fresh from this resume" (confirm first).
+- [x] **Step 2:** FAIL. **Step 3:** Implement per the chosen mockup. **Step 4:** `npm run test:client`, `lint`, `typecheck`, `build`; PASS.
+- [x] **Step 5:** CHANGELOG (Changed: tailoring; Removed: the old tailor modal and `/api/ai/tailor-jd`). **Stop** for review.
 
 ### Task 13: End-to-end tests
 
@@ -278,9 +278,9 @@ def test_saver_roundtrip_and_delete_thread():
 - Modify: `client/e2e/support/aiMocks.ts` (SSE route mocks for `tailor-runs` start, answers, continue; remove `tailor-jd`)
 - Create: `client/e2e/tailor.spec.ts`, `client/e2e/bank.spec.ts`
 
-- [ ] **Step 1: Write the specs:** guided demo: start demo, open Tailor, steps appear, pause with a prefilled sample answer, submit, result with a citation, open the saved tailored resume; bank page edit and delete; axe scans in light and dark on both pages (no violations), Chromium and WebKit.
-- [ ] **Step 2:** `npm run test:e2e`; PASS.
-- [ ] **Step 3: Stop** for review.
+- [x] **Step 1: Write the specs:** guided demo: start demo, open Tailor, steps appear, pause with a prefilled sample answer, submit, result with a citation, open the saved tailored resume; bank page edit and delete; axe scans in light and dark on both pages (no violations), Chromium and WebKit.
+- [x] **Step 2:** `npm run test:e2e`; PASS.
+- [x] **Step 3: Stop** for review.
 
 ### Task 14: Evals for the workflow, with the baseline comparison
 
