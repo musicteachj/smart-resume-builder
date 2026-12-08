@@ -286,7 +286,7 @@ function EntryDialog({
             <Field label="Start" htmlFor={f("start_date")} error={err("start_date")} hint="YYYY-MM">
               <Input id={f("start_date")} inputMode="numeric" {...register("start_date")} />
             </Field>
-            <Field label="End" htmlFor={f("end_date")} error={err("end_date")} hint="YYYY-MM, blank if current">
+            <Field label="End" htmlFor={f("end_date")} error={err("end_date")} hint="YYYY-MM. Leave blank if current.">
               <Input id={f("end_date")} inputMode="numeric" {...register("end_date")} />
             </Field>
           </div>

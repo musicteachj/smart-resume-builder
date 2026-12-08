@@ -47,7 +47,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   setAccessToken: (access) => set({ accessToken: access }),
   setUser: (user) => set({ user }),
   // Every sign-out path (menu, end demo, failed refresh, account deletion) also drops the query
-  // cache (all but the demo status), so one user's résumés are never shown to the next person on
+  // cache (all but the demo status), so one user's resumes are never shown to the next person on
   // this browser.
   // A plain logout never clears `sessionEnded`: a late request that fails after the session
   // ended must not hide the notice that says so.

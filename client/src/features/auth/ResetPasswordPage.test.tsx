@@ -72,12 +72,12 @@ describe("ResetPasswordPage", () => {
   it("validates length and matching passwords before submitting", async () => {
     renderAt(VALID_LINK);
     await fillAndSubmit("short");
-    expect(await screen.findByText("At least 8 characters")).toBeInTheDocument();
+    expect(await screen.findByText("Use at least 8 characters.")).toBeInTheDocument();
 
     await userEvent.clear(screen.getByLabelText("New password"));
     await userEvent.clear(screen.getByLabelText("Confirm new password"));
     await fillAndSubmit("long-enough-pass", "different-pass");
-    expect(await screen.findByText("Passwords don't match")).toBeInTheDocument();
+    expect(await screen.findByText("Passwords don't match.")).toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 

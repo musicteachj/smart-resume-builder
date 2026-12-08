@@ -4,7 +4,7 @@ Usage: python expire_guests.py <resume-id>  (the guest who owns that resume)
        python expire_guests.py              (every guest)
 Needs the e2e Django environment (DJANGO_SETTINGS_MODULE=e2e_settings).
 
-Specs run in parallel against one database, so they pass their own résumé id: expiring every
+Specs run in parallel against one database, so they pass their own resume id: expiring every
 guest would end the demos other specs are in the middle of.
 """
 

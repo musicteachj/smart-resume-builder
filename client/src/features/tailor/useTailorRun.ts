@@ -64,7 +64,6 @@ interface State {
   runId: string | null;
   steps: StepEvent[];
   questions: TailorQuestion[];
-  gapQuestions: TailorQuestion[];
   result: TailorResult | null;
   resultResumeId: string | null;
   error: RunError | null;
@@ -92,7 +91,6 @@ const EMPTY: Omit<State, "phase"> = {
   runId: null,
   steps: [],
   questions: [],
-  gapQuestions: [],
   result: null,
   resultResumeId: null,
   error: null,
@@ -118,9 +116,28 @@ const LOAD_FAILED = "We couldn't load your last tailoring run. Continue it, or s
 let announcementId = 0;
 /** Step progress only: a pause, a drop, and the result move focus to their view's heading, which is read out, so
  * announcing them too would say them twice. Keep the last few: the live region reads each new line. */
-const announce = (state: State, text: string) => [...state.announcements.slice(-4), { id: ++announcementId, text }];
+const announce = (announcements: State["announcements"], text: string) => [
+  ...announcements.slice(-4),
+  { id: ++announcementId, text },
+];
 
-const lastStep = (steps: StepEvent[]) => steps.at(-1)?.step;
+/** "Pick experience done: Picked 12 of 22 entries", or null for a step the rail doesn't show (`finish`). */
+function stepAnnouncement({ step, summary }: StepEvent): string | null {
+  const label = stepLabel(step);
+  return label ? `${label} done: ${summary}` : null;
+}
+
+/** The announcements with a line for each step past the ones already shown (steps only ever grow within a run). */
+function announceSteps(state: State, steps: StepEvent[]): State["announcements"] {
+  let announcements = state.announcements;
+  for (const step of steps.slice(state.steps.length)) {
+    const text = stepAnnouncement(step);
+    if (text) announcements = announce(announcements, text);
+  }
+  return announcements;
+}
+
+const toSteps = (run: TailorRun): StepEvent[] => run.steps.map(({ step, summary }) => ({ step, summary }));
 
 function onEvent(state: State, event: TailorEvent): State {
   switch (event.type) {
@@ -130,17 +147,10 @@ function onEvent(state: State, event: TailorEvent): State {
       const steps = [...state.steps, { step: event.step, summary: event.summary }];
       // The answers were taken: the questions are no longer the run's next step.
       const questions = event.step === "ask" ? [] : state.questions;
-      const label = stepLabel(event.step);
-      const announcements = label ? announce(state, `${label} done: ${event.summary}`) : state.announcements;
-      return { ...state, steps, questions, announcements };
+      return { ...state, steps, questions, announcements: announceSteps(state, steps) };
     }
     case "questions":
-      return {
-        ...state,
-        phase: "paused",
-        questions: event.questions,
-        gapQuestions: lastStep(state.steps) === "find_gaps" ? event.questions : state.gapQuestions,
-      };
+      return { ...state, phase: "paused", questions: event.questions };
     case "result":
       return { ...state, phase: "done", questions: [], result: event.result, resultResumeId: event.resultResumeId };
     case "error": {
@@ -164,7 +174,7 @@ function reducer(state: State, action: Action): State {
       return { ...EMPTY, phase: "idle" };
     case "restored": {
       const { run } = action;
-      const steps = run.steps.map(({ step, summary }) => ({ step, summary }));
+      const steps = toSteps(run);
       const base: State = {
         ...EMPTY,
         phase: "interrupted",
@@ -172,6 +182,9 @@ function reducer(state: State, action: Action): State {
         runId: run.id,
         steps,
         job: { title: run.job_title, description: run.job_description, createdAt: run.created_at },
+        // A run read back after a reload says nothing (its steps are on screen); one this page was waiting on announces
+        // the steps that finished meanwhile, as a live run does.
+        announcements: state.phase === "waiting" ? announceSteps(state, steps) : [],
       };
       // A stream still holds it (the visitor left mid-step and came back): continue and delete would be refused
       // with run_busy, so wait for the step to finish (the hook polls).
@@ -180,14 +193,7 @@ function reducer(state: State, action: Action): State {
         return { ...base, phase: "done", interruption: null, result: run.result, resultResumeId: run.result_resume_id };
       }
       if (run.status === "paused" && run.pending_questions.length > 0) {
-        const questions = run.pending_questions;
-        return {
-          ...base,
-          phase: "paused",
-          interruption: null,
-          questions,
-          gapQuestions: lastStep(steps) === "find_gaps" ? questions : [],
-        };
+        return { ...base, phase: "paused", interruption: null, questions: run.pending_questions };
       }
       // Running with no stream (the page was left), failed, or paused by a budget refusal mid-run: continue it.
       const interruption = run.status === "failed" ? "failed" : run.status === "paused" ? "paused" : "dropped";
@@ -212,10 +218,11 @@ function reducer(state: State, action: Action): State {
       return { ...state, phase: state.runId ? "error" : "idle", error: { code: "client", detail: FALLBACK } };
     case "startOverFailed":
       return { ...state, startOverError: action.detail };
-    case "stillLive":
-      return state.phase === "waiting"
-        ? { ...state, steps: action.run.steps.map(({ step, summary }) => ({ step, summary })) }
-        : state;
+    case "stillLive": {
+      if (state.phase !== "waiting") return state;
+      const steps = toSteps(action.run);
+      return { ...state, steps, announcements: announceSteps(state, steps) };
+    }
     case "waitTimedOut":
       return state.phase === "waiting" ? { ...state, phase: "interrupted", interruption: "dropped" } : state;
   }
@@ -242,6 +249,16 @@ export function useTailorRun(resumeId: string) {
     phaseRef.current = state.phase;
   }, [state.phase]);
 
+  /** Show a run read back from the server. A done one has saved its tailored resume (perhaps while the visitor was
+   * away), so the resumes list is refreshed too. */
+  const restored = useCallback(
+    (run: TailorRun) => {
+      if (run.status === "done") void queryClient.invalidateQueries({ queryKey: getListResumesQueryKey() });
+      dispatch({ type: "restored", run });
+    },
+    [queryClient],
+  );
+
   // A reload: read the stored run back.
   useEffect(() => {
     const stored = readSession(runKey(resumeId));
@@ -256,7 +273,7 @@ export function useTailorRun(resumeId: string) {
           dispatch({ type: "idle" });
           return;
         }
-        dispatch({ type: "restored", run });
+        restored(run);
       },
       (err) => {
         if (canceled) return;
@@ -272,7 +289,7 @@ export function useTailorRun(resumeId: string) {
     return () => {
       canceled = true;
     };
-  }, [resumeId]);
+  }, [resumeId, restored]);
 
   // Waiting on a step that is still running on the server: read the run every POLL_MS until no stream holds it, then
   // show what it became (questions, the result, Continue, or the failure). After POLL_GIVE_UP_MS, offer Continue.
@@ -296,13 +313,15 @@ export function useTailorRun(resumeId: string) {
               dispatch({ type: "stillLive", run });
               next();
             } else {
-              dispatch({ type: "restored", run });
+              restored(run);
             }
           },
           (err) => {
             if (c.signal.aborted) return;
             if (status(err) === 404) {
+              // Gone (deleted elsewhere, or swept): forget it and its answer drafts, as a reload does.
               writeSession(runKey(resumeId), null);
+              writeSession(answersKey(runId), null);
               dispatch({ type: "idle" });
             } else {
               next(); // a blip: try again on the next tick
@@ -316,7 +335,7 @@ export function useTailorRun(resumeId: string) {
       c.abort();
       window.clearTimeout(timer);
     };
-  }, [state.phase, state.runId, resumeId]);
+  }, [state.phase, state.runId, resumeId, restored]);
 
   // Leaving: stop reading (the server finishes the step it is on and keeps the run), and forget a done run, whose
   // result is the saved resume now. A reload doesn't unmount, so it still finds the done run.

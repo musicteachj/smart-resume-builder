@@ -24,7 +24,7 @@ REPO_ROOT = BASE_DIR.parent
 # shared defaults; server/.env holds server-local secrets (e.g. ANTHROPIC_API_KEY).
 load_dotenv(REPO_ROOT / ".env")
 # override=True so a real value in server/.env wins over an empty/stale shell var
-# (common: an exported but blank ANTHROPIC_API_KEY). No-op in prod — there's no
+# (common: an exported but blank ANTHROPIC_API_KEY). No-op in prod: there's no
 # .env file in the image, so Secrets Manager env vars are never overridden.
 load_dotenv(BASE_DIR / ".env", override=True)
 
@@ -171,7 +171,7 @@ if not DEBUG:
         "whitenoise.middleware.WhiteNoiseMiddleware",
     )
 
-    # HTTPS hardening — TLS terminates at the ALB, which forwards plain HTTP with
+    # HTTPS hardening: TLS terminates at the ALB, which forwards plain HTTP with
     # X-Forwarded-Proto. Trusting that header makes request.is_secure() correct.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     # Env-overridable only so the local prod-container smoke test
@@ -326,7 +326,7 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     # Schema + Swagger UI are open in dev (Orval reads /api/schema/) but
-    # login-gated in production — no anonymous API-surface disclosure.
+    # login-gated in production: no anonymous API-surface disclosure.
     "SERVE_PERMISSIONS": (
         ["rest_framework.permissions.AllowAny"]
         if DEBUG
@@ -349,7 +349,7 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-# JWT lifetimes — short access token (kept in JS memory), longer refresh (httpOnly cookie).
+# JWT lifetimes: short access token (kept in JS memory), longer refresh (httpOnly cookie).
 # Each refresh rotates the token and blacklists the old one, so logout can revoke
 # the cookie's token and a leaked refresh token dies at its next (or the real
 # user's next) refresh instead of living out its full 7 days.
@@ -363,7 +363,7 @@ SIMPLE_JWT = {
 }
 
 
-# CORS — Vite dev server locally; same-origin in production (SPA served by Django)
+# CORS: Vite dev server locally; same-origin in production (SPA served by Django)
 
 CORS_ALLOWED_ORIGINS = [CLIENT_URL] if CLIENT_URL else []
 # Allow credentials so the refresh cookie rides along (flows are same-origin in dev-via-proxy and prod).
@@ -378,7 +378,7 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Static files — WhiteNoise serves Django/admin/DRF static (collectstatic → STATIC_ROOT).
+# Static files: WhiteNoise serves Django/admin/DRF static (collectstatic → STATIC_ROOT).
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -390,7 +390,7 @@ STORAGES = {
 
 # Single-container SPA serving (production image only): the built React app is copied
 # to server/spa. WhiteNoise serves its hashed assets at the root; a catch-all view in
-# config.urls returns index.html for client-side routes. Absent in dev — Vite serves
+# config.urls returns index.html for client-side routes. Absent in dev: Vite serves
 # the SPA and proxies /api to Django.
 SPA_ROOT = BASE_DIR / "spa"
 if SPA_ROOT.exists():

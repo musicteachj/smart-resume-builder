@@ -26,7 +26,7 @@ _ErrorBody = inline_serializer(
 
 def _full_response():
     return Response(
-        {"code": "bank_full", "detail": f"Your bank is full ({settings.BANK_MAX_ENTRIES} entries). Delete one first."},
+        {"code": "bank_full", "detail": f"Your bank is full ({settings.BANK_MAX_ENTRIES} entries). Delete some to add more."},
         status=400,
     )
 

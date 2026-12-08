@@ -1,13 +1,14 @@
 import { Check, Copy, Download, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useFormContext } from "react-hook-form";
 
 import { useGenerateCoverLetter } from "@/api/generated/ai/ai";
 import { useCreateCoverLetter, usePatchCoverLetter } from "@/api/generated/cover-letters/cover-letters";
 import type { CoverLetter, ResumeContent } from "@/api/generated/model";
 import { Button } from "@/components/ui/Button";
+import { FileControl } from "@/components/ui/FileControl";
 import { Input } from "@/components/ui/Input";
-import { Spinner } from "@/components/ui/Spinner";
+import { Label } from "@/components/ui/Label";
 import { Textarea } from "@/components/ui/Textarea";
 import { useDiscardConfirm } from "@/components/ui/useDiscardConfirm";
 import type { EditorValues } from "@/features/editor/editorSchema";
@@ -41,6 +42,10 @@ export function CoverLetterEditor({ resumeId, letter, onSaved, onBack, onDirtyCh
   const [body, setBody] = useState<string | null>(letter?.body ?? null);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
+  const [fileName, setFileName] = useState("");
+  const jdId = useId();
+  const titleId = useId();
+  const bodyId = useId();
   const [copied, setCopied] = useState(false);
   // The last body that came from the server or the AI, to tell hand edits apart.
   const [baseline, setBaseline] = useState<string | null>(letter?.body ?? null);
@@ -71,7 +76,9 @@ export function CoverLetterEditor({ resumeId, letter, onSaved, onBack, onDirtyCh
     setReading(true);
     try {
       setJd(await extractFileText(file));
+      setFileName(file.name);
     } catch (err) {
+      setFileName("");
       setError(err instanceof Error ? err.message : aiErrorMessage(err));
     } finally {
       setReading(false);
@@ -123,29 +130,28 @@ export function CoverLetterEditor({ resumeId, letter, onSaved, onBack, onDirtyCh
   if (body === null) {
     return (
       <div className="space-y-4">
-        <input
-          type="file"
-          accept=".pdf,.docx"
-          aria-label="Upload job description file"
-          onChange={(e) => void readFile(e.target.files?.[0])}
-          className="block w-full text-sm text-muted-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:text-foreground hover:file:bg-surface-variant"
+        <FileControl
+          ariaLabel="Upload job description file"
+          onFile={(f) => void readFile(f)}
+          fileName={fileName}
+          reading={reading}
         />
         <div className="text-center text-xs text-muted-foreground">or paste below</div>
-        <Textarea
-          aria-label="Job description"
-          value={jd}
-          onChange={(e) => setJd(e.target.value)}
-          rows={9}
-          placeholder="Paste the full job description here…"
-        />
+        <div>
+          <Label htmlFor={jdId}>Job description</Label>
+          <Textarea
+            id={jdId}
+            value={jd}
+            onChange={(e) => setJd(e.target.value)}
+            rows={9}
+            placeholder="Paste the full job description here…"
+          />
+        </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center justify-end gap-2">
+          {/* The reading status shows once, inside the file control. */}
           <span className="mr-auto text-xs text-muted-foreground">
-            {reading ? (
-              <span className="flex items-center gap-2"><Spinner className="h-4 w-4" /> Reading file…</span>
-            ) : (
-              "Uses 1 of your daily AI credits."
-            )}
+            {!reading && "Uses 1 of your daily AI credits."}
           </span>
           <Button variant="ghost" size="sm" onClick={onBack} disabled={gen.isPending}>Back</Button>
           <Button size="sm" onClick={() => void generate()} loading={gen.isPending} disabled={reading || jd.trim().length < 20}>
@@ -161,8 +167,14 @@ export function CoverLetterEditor({ resumeId, letter, onSaved, onBack, onDirtyCh
   const canRegenerate = jd.trim().length >= 20;
   return (
     <div className="space-y-4">
-      <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <Textarea aria-label="Cover letter" value={body} onChange={(e) => setBody(e.target.value)} rows={16} />
+      <div>
+        <Label htmlFor={titleId}>Title</Label>
+        <Input id={titleId} value={title} onChange={(e) => setTitle(e.target.value)} />
+      </div>
+      <div>
+        <Label htmlFor={bodyId}>Cover letter</Label>
+        <Textarea id={bodyId} value={body} onChange={(e) => setBody(e.target.value)} rows={16} />
+      </div>
       {letter && jd && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">Job description</summary>

@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { Brand } from "@/components/layout/Brand";
-import { FooterLinks } from "@/components/layout/FooterLinks";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { LEGAL_LAST_UPDATED } from "@/lib/site";
 import { MAIN_CONTENT_ID } from "@/components/layout/SkipLink";
 
@@ -43,10 +43,7 @@ export function LegalLayout({ title, intro, children }: { title: string; intro: 
         <div className="mt-10 space-y-10">{children}</div>
       </main>
 
-      <footer className="mx-auto flex w-full max-w-6xl items-center justify-between border-t border-border px-6 py-5 text-sm text-muted-foreground">
-        <span>© 2026 ResumeIQ</span>
-        <FooterLinks />
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

@@ -24,7 +24,7 @@ interface ResumeCardProps {
 }
 
 /**
- * One résumé on the dashboard. The whole card is clickable, but the only control that
+ * One resume on the dashboard. The whole card is clickable, but the only control that
  * opens it is the title link (its ::after stretches over the card), so the options menu
  * isn't nested inside another interactive element and the title stays a real heading.
  */

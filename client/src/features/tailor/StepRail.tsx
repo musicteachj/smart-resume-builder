@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, CircleDot, Minus } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, CircleDot, Minus, Pause } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -7,14 +7,15 @@ import { Spinner } from "@/components/ui/Spinner";
 import { shortDate } from "@/features/bank/provenance";
 import { cn } from "@/lib/utils";
 
-import { STEP_COUNT, type ItemState, type Rail, type RailItem } from "./railState";
+import type { ItemState, Rail, RailItem } from "./railState";
 import type { Job } from "./useTailorRun";
 
-/** Read after the label, so the state isn't carried by the icon alone. */
+/** Read after the label, so the state isn't carried by the icon alone (unless the visible line already says it). */
 const STATE_WORDS: Record<ItemState, string> = {
   waiting: "not started",
   running: "in progress",
   paused: "waiting for you",
+  held: "paused",
   done: "done",
   skipped: "skipped",
   interrupted: "interrupted",
@@ -33,6 +34,12 @@ function StepIcon({ state }: { state: ItemState }) {
       return <Spinner className="h-5 w-5 shrink-0 p-0.5 text-foreground" />;
     case "paused":
       return <CircleDot className="h-5 w-5 shrink-0 text-foreground" aria-hidden />;
+    case "held":
+      return (
+        <span className={cn(circle, "border border-input-border")}>
+          <Pause className="h-3 w-3 text-muted-foreground" aria-hidden />
+        </span>
+      );
     case "interrupted":
       return <AlertTriangle className="h-5 w-5 shrink-0 p-0.5 text-warning" aria-hidden />;
     case "skipped":
@@ -51,7 +58,11 @@ export function StepList({ items }: { items: RailItem[] }) {
   return (
     <ol className="space-y-1">
       {items.map((item) => {
-        const active = item.state === "running" || item.state === "paused" || item.state === "interrupted";
+        const active =
+          item.state === "running" || item.state === "paused" || item.state === "held" || item.state === "interrupted";
+        // "Waiting for you", "Interrupted", "Paused": the line below already says the state, so it isn't said twice.
+        const status = STATE_WORDS[item.state];
+        const said = item.summary.toLowerCase() === status;
         return (
           <li
             key={item.key}
@@ -68,8 +79,15 @@ export function StepList({ items }: { items: RailItem[] }) {
                   item.state === "waiting" ? "text-muted-foreground" : "font-semibold text-foreground",
                 )}
               >
-                {item.label}
-                <span className="sr-only">, {STATE_WORDS[item.state]}</span>
+                {said ? (
+                  item.label
+                ) : (
+                  // One text for screen readers ("Find gaps, done"), so no stray space comes before the comma.
+                  <>
+                    <span className="sr-only">{`${item.label}, ${status}`}</span>
+                    <span aria-hidden>{item.label}</span>
+                  </>
+                )}
               </span>
               {item.summary && <span className="block text-[13px] leading-snug text-muted-foreground">{item.summary}</span>}
             </span>
@@ -93,17 +111,27 @@ export function HowItWorks({ items }: { items: RailItem[] }) {
   );
 }
 
-/** The posting the run tailors to, with a read-only view of its text. */
+/** The posting's first line with text, trimmed and cut to a length that fits the rail. */
+function firstLine(text: string, max = 80): string {
+  const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
+/** The posting the run tailors to, with a read-only view of its text. Until the run reports the posting's title (the
+ * first step of a fresh run), its first line stands in. */
 export function PostingHeader({ job }: { job: Job | null }) {
   const [open, setOpen] = useState(false);
   if (!job) return null;
   const pasted = job.createdAt ? shortDate(job.createdAt) : "";
+  const title = job.title || firstLine(job.description);
   return (
     <div className="mb-4 px-2">
       <h2 className="font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         Job posting
       </h2>
-      {job.title && <p className="mt-1 text-sm font-semibold text-foreground">{job.title}</p>}
+      {title && (
+        <p className={cn("mt-1 text-sm font-semibold text-foreground", !job.title && "truncate")}>{title}</p>
+      )}
       <p className="mt-0.5 text-xs text-muted-foreground">
         {pasted && <>Pasted {pasted} · </>}
         <button
@@ -122,25 +150,18 @@ export function PostingHeader({ job }: { job: Job | null }) {
   );
 }
 
-/** Below 1024px there is no rail: "Step N of 6" with the latest line, a six-part bar, and the full list on demand. */
-export function CompactProgress({ rail, done }: { rail: Rail; done: boolean }) {
+/** Below 1024px there is no rail: "Step N of 6" with that step's line, a six-part bar, and the full list on demand. */
+export function CompactProgress({ rail }: { rail: Rail }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const current = rail.current === null ? null : rail.items[rail.current]!;
-  const headline = current
-    ? `Step ${rail.current! + 1} of ${STEP_COUNT}: ${current.label}`
-    : done
-      ? "All steps done"
-      : rail.lastDone
-        ? `Stopped after ${rail.lastDone.label}`
-        : "";
+  const { headline, detail } = rail.progress;
 
   return (
     <section aria-label="Progress" className="border-b border-border px-6 py-4 lg:hidden">
       <div className="flex items-start justify-between gap-4">
         <p className="min-w-0 text-[13px] text-muted-foreground">
           <span className="font-semibold text-foreground">{headline}</span>
-          {rail.latest && <> · {rail.latest}</>}
+          {detail && <> · {detail}</>}
         </p>
         <Button
           variant="ghost"

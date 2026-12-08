@@ -156,7 +156,7 @@ class ResumeSerializer(serializers.ModelSerializer):
 
 
 class ResumeListSerializer(serializers.ModelSerializer):
-    """Lightweight representation for the dashboard list — omits the heavy
+    """Lightweight representation for the dashboard list: omits the heavy
     `content` blob, exposing only what resume cards render (incl. skills for
     the chips)."""
 

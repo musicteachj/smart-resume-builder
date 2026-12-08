@@ -267,6 +267,43 @@ describe("streamTailorRun", () => {
     expect(seen).toEqual([{ type: "run", runId: "r1" }]);
   });
 
+  it("cancels and releases the body when onEvent throws", async () => {
+    const cancel = vi.fn();
+    // A stream that stays open after its first frame: only a cancel ends it.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode(frame("run", { run_id: "r1" })));
+      },
+      cancel,
+    });
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+    await expect(
+      streamTailorRun(START, () => {
+        throw new Error("callback bug");
+      }, new AbortController().signal),
+    ).rejects.toThrow("callback bug");
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(body.locked).toBe(false);
+  });
+
+  it("releases the body after a read fails mid-stream", async () => {
+    let fail: (e: Error) => void = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode(frame("run", { run_id: "r1" })));
+        fail = (e) => controller.error(e);
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+    const events: TailorEvent[] = [];
+    await streamTailorRun(START, (e) => {
+      events.push(e);
+      if (e.type === "run") queueMicrotask(() => fail(new Error("reset")));
+    }, new AbortController().signal);
+    expect(events).toEqual([{ type: "run", runId: "r1" }, { type: "dropped" }]);
+    expect(body.locked).toBe(false);
+  });
+
   it("dispatches no more blocks from the same chunk after an abort", async () => {
     const ac = new AbortController();
     fetchMock.mockResolvedValue(sseResponse([frame("run", { run_id: "r1" }) + frame("step", { step: "a", summary: "b" })]));

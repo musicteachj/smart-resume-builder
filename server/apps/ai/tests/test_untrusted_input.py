@@ -335,7 +335,7 @@ def test_an_over_long_letter_ends_at_a_sentence(fake):
         # A marker glued to a word is still a marker; markdown emphasis is removed.
         ("-Led a migration", "Led a migration"),
         ("*Led a migration", "Led a migration"),
-        ("—Led a migration", "Led a migration"),
+        ("\u2014Led a migration", "Led a migration"),
         ("**Led** a migration to __Postgres__", "Led a migration to Postgres"),
         ("Shipped the *new* billing flow", "Shipped the new billing flow"),
         # A sign before a number stays.

@@ -87,7 +87,7 @@ focused field ring, and selected state. Never for decoration, backgrounds, or bo
 - **Button sizes:** two heights, chosen by where the button lives, never mixed within one row.
   - `md` **40px**: page actions (dashboard header and empty state, sign-in and register, page error states).
   - `sm` **32px**: toolbars (editor top bar, landing header) and **every button inside a modal or dialog**,
-    including confirm dialogs and the AI modals' primary actions (Analyze match, Generate, Parse résumé).
+    including confirm dialogs and the AI modals' primary actions (Analyze match, Generate, Parse resume).
   - `lg` 44px for the landing hero CTA only; `icon` 36px square for icon-only buttons anywhere.
 - **Inputs:** outlined (`border`), `radius-md`, visible label above (never placeholder-only), helper text below,
   error text below in `destructive` + `role="alert"`; focus = 2px `ring`. Validate on blur, focus first invalid on submit.

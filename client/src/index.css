@@ -5,7 +5,7 @@
 @tailwind utilities;
 
 /*
- * Editorial Ink tokens — docs/DESIGN.md is the source of truth.
+ * Editorial Ink tokens: docs/DESIGN.md is the source of truth.
  * Values are HSL triplets consumed by tailwind.config.ts via hsl(var(--token)).
  */
 @layer base {
@@ -18,7 +18,7 @@
     --surface-variant: 50 19% 94%; /* #F2F1EC */
     --foreground: 60 2% 10%; /* #1B1B1A ink */
     --muted-foreground: 43 4% 32%; /* #55534E */
-    --accent: 152 69% 19%; /* #0F5132 forest green — RESERVED */
+    --accent: 152 69% 19%; /* #0F5132 forest green, RESERVED */
     --accent-foreground: 0 0% 100%;
     --border: 43 13% 89%; /* #E7E5E0 hairline (non-interactive dividers) */
     --input-border: 40 6% 50%; /* #878278 form fields: 3.8:1 on surface, 3.7:1 on page (WCAG 1.4.11) */
@@ -29,6 +29,7 @@
     --warning-foreground: 0 0% 100%;
     --destructive: 4 76% 40%; /* #B42318 */
     --destructive-foreground: 0 0% 100%;
+    --scrim: 60 2% 10%; /* rgb(27 27 26): the dialog scrim, the same in both themes (DESIGN.md section 4) */
   }
 
   .dark {
@@ -48,6 +49,7 @@
     --warning-foreground: 40 6% 10%;
     --destructive: 0 91% 71%; /* #F87171 */
     --destructive-foreground: 40 6% 10%;
+    --scrim: 60 2% 10%;
   }
 
   * {
@@ -64,7 +66,7 @@
     @apply font-display tracking-[-0.02em];
   }
 
-  /* The résumé is a document, not app UI (DESIGN.md §2): its headings use the document's own
+  /* The resume is a document, not app UI (DESIGN.md §2): its headings use the document's own
      font (the template's, or the one picked in the Document font picker). :where() keeps this at
      class specificity, so each template's tracking utilities on its headings still win. */
   .resume-document :where(h1, h2, h3) {

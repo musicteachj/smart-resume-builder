@@ -28,8 +28,8 @@ describe("LoginPage", () => {
   it("shows validation errors and does not submit when empty", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
-    expect(await screen.findByText("Email is required")).toBeInTheDocument();
-    expect(screen.getByText("Password is required")).toBeInTheDocument();
+    expect(await screen.findByText("Enter your email.")).toBeInTheDocument();
+    expect(screen.getByText("Enter your password.")).toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 

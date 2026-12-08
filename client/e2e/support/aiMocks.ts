@@ -176,7 +176,7 @@ function stream(route: Route, events: string[]) {
 
 const STEP_SUMMARIES: Record<string, string> = {
   select: "Picked 9 of 14 entries",
-  find_gaps: "Found 1 gap, 1 missing number",
+  find_gaps: "1 gap, 1 missing number",
   ask: "Saved 2 answers to your bank",
   rewrite: "Wrote draft 1: 1 role, 4 bullets, 4 skills",
   fact_check: "Removed 1 claim the bank doesn't support",

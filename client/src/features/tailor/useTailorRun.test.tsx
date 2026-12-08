@@ -138,7 +138,7 @@ describe("useTailorRun", () => {
         status: "paused",
         steps: [
           { step: "select", summary: "Picked", at: "" },
-          { step: "find_gaps", summary: "Found 1 question to ask", at: "" },
+          { step: "find_gaps", summary: "1 gap", at: "" },
         ],
         pending_questions: [question],
       }),
@@ -146,7 +146,6 @@ describe("useTailorRun", () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.phase).toBe("paused"));
     expect(result.current.questions).toEqual([question]);
-    expect(result.current.gapQuestions).toEqual([question]);
     expect(result.current.job?.description).toBe("We need a platform engineer.");
   });
 
@@ -235,6 +234,21 @@ describe("useTailorRun", () => {
     );
     act(() => emit({ type: "result", result: RESULT, resultResumeId: "res-2" }));
     expect(result.current.announcements.map((a) => a.text)).toEqual(["Pick experience done: Picked 12 of 22 entries"]);
+  });
+
+  it("refreshes the resumes list when it restores a done run (its tailored resume exists now)", async () => {
+    sessionStorage.setItem(runKey(RESUME), "run-1");
+    mocks.retrieve.mockResolvedValue(run({ status: "done", result: RESULT, result_resume_id: "res-2" }));
+    const { result } = setup();
+    await waitFor(() => expect(result.current.phase).toBe("done"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/resumes/"] });
+  });
+
+  it("doesn't refresh the resumes list when it restores a run that isn't done", async () => {
+    sessionStorage.setItem(runKey(RESUME), "run-1");
+    const { result } = setup();
+    await waitFor(() => expect(result.current.phase).toBe("interrupted"));
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["/api/resumes/"] });
   });
 
   it("calls a restored run paused with no questions (a budget refusal mid-run) stopped, not dropped", async () => {
@@ -394,6 +408,54 @@ describe("useTailorRun", () => {
       await tick(0);
       await tick(POLL_GIVE_UP_MS + POLL_MS);
       expect(result.current.phase).toBe("interrupted");
+    });
+
+    it("forgets the run and its answer drafts when the run is gone while waiting", async () => {
+      sessionStorage.setItem(answersKey("run-1"), "{}");
+      mocks.retrieve
+        .mockResolvedValueOnce(run({ live: true }))
+        .mockRejectedValueOnce({ isAxiosError: true, response: { status: 404, data: {} } });
+      const { result } = setup();
+      await tick(0);
+      expect(result.current.phase).toBe("waiting");
+      await tick(POLL_MS);
+      expect(result.current.phase).toBe("idle");
+      expect(sessionStorage.getItem(runKey(RESUME))).toBeNull();
+      expect(sessionStorage.getItem(answersKey("run-1"))).toBeNull();
+    });
+
+    it("announces the steps that finish while waiting, as live steps are", async () => {
+      const picked = { step: "select", summary: "Picked 12 of 22 entries", at: "" };
+      const found = { step: "find_gaps", summary: "1 gap", at: "" };
+      mocks.retrieve
+        .mockResolvedValueOnce(run({ live: true, steps: [] }))
+        .mockResolvedValueOnce(run({ live: true, steps: [picked] }))
+        .mockResolvedValueOnce(run({ live: true, steps: [picked] }))
+        .mockResolvedValueOnce(run({ status: "paused", steps: [picked, found], pending_questions: [QUESTION] }));
+      const { result } = setup();
+      await tick(0);
+      expect(result.current.announcements).toEqual([]); // a reload reads nothing out
+      await tick(POLL_MS);
+      expect(result.current.announcements.map((a) => a.text)).toEqual(["Pick experience done: Picked 12 of 22 entries"]);
+      await tick(POLL_MS); // no new step: nothing new is said
+      expect(result.current.announcements).toHaveLength(1);
+      await tick(POLL_MS);
+      expect(result.current.phase).toBe("paused");
+      expect(result.current.announcements.map((a) => a.text)).toEqual([
+        "Pick experience done: Picked 12 of 22 entries",
+        "Find gaps done: 1 gap",
+      ]);
+    });
+
+    it("refreshes the resumes list when the run it waited on is done", async () => {
+      mocks.retrieve
+        .mockResolvedValueOnce(run({ live: true }))
+        .mockResolvedValueOnce(run({ status: "done", result: RESULT, result_resume_id: "res-2" }));
+      const { result } = setup();
+      await tick(0);
+      await tick(POLL_MS);
+      expect(result.current.phase).toBe("done");
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/resumes/"] });
     });
 
     it("stops polling when the page unmounts", async () => {

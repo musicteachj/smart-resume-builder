@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { Brand } from "@/components/layout/Brand";
-import { FooterLinks } from "@/components/layout/FooterLinks";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { MAIN_CONTENT_ID } from "@/components/layout/SkipLink";
 
 interface AuthShellProps {
@@ -16,7 +16,7 @@ interface AuthShellProps {
 export function AuthShell({ title, subtitle, children, footer }: AuthShellProps) {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex items-center justify-between px-6 py-5">
+      <header className="mx-auto flex min-h-[4.5rem] w-full max-w-6xl items-center justify-between px-6 py-5">
         <Link
           to="/"
           className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -38,16 +38,13 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
       >
         <div className="w-full max-w-md text-center">
           <h1 className="font-display text-3xl font-semibold text-foreground">{title}</h1>
-          <p className="mt-2 text-muted-foreground">{subtitle}</p>
+          <p className="mt-2 text-pretty text-muted-foreground">{subtitle}</p>
         </div>
         <div className="mt-7 w-full max-w-md">{children}</div>
         {footer && <div className="mt-5 text-center text-sm text-muted-foreground">{footer}</div>}
       </main>
 
-      <footer className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 px-6 py-5 text-sm text-muted-foreground">
-        <span>© 2026 ResumeIQ</span>
-        <FooterLinks />
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

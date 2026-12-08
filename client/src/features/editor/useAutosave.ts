@@ -50,14 +50,14 @@ export function retryDelay(err: unknown, attempt: number): number | null {
   return Math.min(MAX_BACKOFF_MS, 2000 * 2 ** attempt);
 }
 
-// Which editor instance owns saving each résumé. An editor that has closed keeps
-// retrying its last save only while it's still the owner; reopening the résumé
+// Which editor instance owns saving each resume. An editor that has closed keeps
+// retrying its last save only while it's still the owner; reopening the resume
 // hands ownership (and any edits the server never got) to the new editor.
 const owners = new Map<string, symbol>();
-// Résumés whose latest edits hadn't reached the server when their editor closed,
+// Resumes whose latest edits hadn't reached the server when their editor closed,
 // with those edits (so a reopened editor can tell whether its form still has them).
 const unsaved = new Map<string, string>();
-// The latest save per résumé, across editor instances. Each save waits for the one
+// The latest save per resume, across editor instances. Each save waits for the one
 // before it, so a closed editor's slow save can't land after a newer one.
 const lastSave = new Map<string, Promise<void>>();
 
@@ -75,7 +75,7 @@ const snapshotOf = (values: EditorValues) => JSON.stringify(values);
  *
  * Failed saves that may succeed later (rate-limited, server error, offline) are retried with backoff,
  * showing "retrying": without limit while the editor is open, up to CLOSED_MAX_ATTEMPTS after it closes.
- * A newer edit's save always supersedes a retry. If the résumé is reopened while its last save is still
+ * A newer edit's save always supersedes a retry. If the resume is reopened while its last save is still
  * failing, the new editor starts "unsaved" and saves those edits itself.
  *
  * `flush()` saves a pending edit right away (before a snapshot or restore reads the server copy) and
@@ -98,7 +98,7 @@ export function useAutosave(id: string, methods: UseFormReturn<EditorValues>): A
     mutateRef.current = patch.mutateAsync;
   }, [patch.mutateAsync]);
 
-  // Edits a previous editor for this résumé couldn't save. They reach this form through the
+  // Edits a previous editor for this resume couldn't save. They reach this form through the
   // query cache; if the cache has since dropped them, the form shows the server copy and
   // there's nothing to inherit (don't claim edits that aren't here).
   const [inherited] = useState(() => {
@@ -129,7 +129,7 @@ export function useAutosave(id: string, methods: UseFormReturn<EditorValues>): A
   };
 
   const isOwner = useCallback(() => owners.get(id) === token, [id, token]);
-  /** A closed editor is done (saved or gave up): stop claiming the résumé. */
+  /** A closed editor is done (saved or gave up): stop claiming the resume. */
   const release = useCallback(() => {
     if (isOwner()) owners.delete(id);
   }, [id, isOwner]);
@@ -152,8 +152,8 @@ export function useAutosave(id: string, methods: UseFormReturn<EditorValues>): A
   const saveNow = useCallback((): Promise<void> => {
     const prior = lastSave.get(id);
     const run = (async () => {
-      if (prior) await prior.catch(() => {}); // keep this résumé's writes in order
-      // While this waited, the résumé may have been reopened: a closed editor stands down.
+      if (prior) await prior.catch(() => {}); // keep this resume's writes in order
+      // While this waited, the resume may have been reopened: a closed editor stands down.
       if (!mounted.current && !isOwner()) return;
       const valid = await methods.trigger();
       if (!valid) {
@@ -210,7 +210,7 @@ export function useAutosave(id: string, methods: UseFormReturn<EditorValues>): A
         clearTimer();
         timer.current = setTimeout(() => {
           timer.current = null;
-          // A closed editor only keeps trying while it still owns this résumé.
+          // A closed editor only keeps trying while it still owns this resume.
           if (mounted.current || isOwner()) void saveRef.current?.();
         }, delay);
       }
@@ -229,7 +229,7 @@ export function useAutosave(id: string, methods: UseFormReturn<EditorValues>): A
 
   useEffect(() => {
     mounted.current = true;
-    owners.set(id, token); // a closed editor still retrying this résumé stands down
+    owners.set(id, token); // a closed editor still retrying this resume stands down
     if (pending.current) timer.current = setTimeout(() => void saveNow(), DEBOUNCE_MS); // inherited edits
 
     const subscription = methods.watch(() => {

@@ -19,7 +19,7 @@ interface TemplateGalleryProps {
 
 /**
  * Template + font picker modal. Each card is a live, scaled-down ResumeDocument of the
- * user's actual content (DRY — the preview is the real document), so previews are always
+ * user's actual content (DRY: the preview is the real document), so previews are always
  * accurate and reflect the currently selected font and section order. Picking a template
  * closes the modal; picking a font keeps it open so the change is visible in every preview.
  */
@@ -39,7 +39,7 @@ export function TemplateGallery({
       onOpenChange={onOpenChange}
       size="lg"
       title="Choose a template"
-      description="Live preview of your résumé in each style."
+      description="Live preview of your resume in each style."
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {TEMPLATES.map((t) => {
@@ -64,9 +64,9 @@ export function TemplateGallery({
                   doesn't paint absolutely positioned content inside a <button>, which blanked
                   every thumbnail and the check badge. The page and badge share one grid cell
                   instead. */}
-              <div className="grid h-44 overflow-hidden bg-white">
+              <div className="grid h-44 overflow-hidden bg-white [@media(max-height:860px)]:h-32">
                 {/* 816px ≈ 8.5in Letter width at 96dpi; zoomed into the thumbnail. Non-interactive:
-                    inert, so the résumé's own links aren't tab stops nested inside this button. */}
+                    inert, so the resume's own links aren't tab stops nested inside this button. */}
                 <div
                   className="pointer-events-none [grid-area:1/1]"
                   style={{ width: 816, zoom: 0.23 }}
@@ -109,7 +109,7 @@ export function TemplateGallery({
         })}
       </div>
 
-      {/* Document font — applied independent of the template (ATS-safe faces only). */}
+      {/* Document font: applied independent of the template (ATS-safe faces only). */}
       <div className="mt-5 border-t border-border pt-4">
         <p className="text-sm font-semibold text-foreground">Document font</p>
         <p className="mt-0.5 text-xs text-muted-foreground">

@@ -3,7 +3,7 @@ import { dateRange, experienceTitle, formatMonth, joinTruthy } from "@/features/
 import { normalizeSectionOrder, type SectionKey } from "@/features/templates/sections";
 
 /**
- * Serialize a résumé to clean, ATS-friendly plain text — sections in the saved order,
+ * Serialize a resume to clean, ATS-friendly plain text: sections in the saved order,
  * matching the rendered document's formatting (dates, separators).
  */
 export function resumeToText(content: ResumeContent, sectionOrder?: string[]): string {

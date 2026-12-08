@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 import { AlertTriangle, Database, FileText, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -27,6 +28,10 @@ type Filter = "all" | BankEntryKindEnum;
 
 /** Kinds whose cards hold their attached facts. A fact about a skill (or another fact) gets its own card. */
 const NESTS_FACTS = new Set<BankEntryKindEnum>(["role", "project", "education"]);
+
+/** The server's cap on entries (`BANK_MAX_ENTRIES`). The page learns it is reached from the count, and a refusal refetches the list. */
+const BANK_MAX_ENTRIES = 200;
+const FULL_NOTE_ID = "bank-full-note";
 
 const countLabel = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 
@@ -92,6 +97,10 @@ export function BankPage() {
       // The entry, or the entry a fact is attached to, was deleted elsewhere (another tab, or a Start fresh there):
       // refresh the list (and so the "Attached to" choices). The form stays open and says so.
       const { gone, parentGone } = serverErrors(err);
+      if (!form.entry && (err as AxiosError<{ code?: unknown }>)?.response?.data?.code === "bank_full") {
+        // The cached count was behind (another tab filled the bank): refetch so the true count arrives.
+        await refresh();
+      }
       if (gone || parentGone) await refresh();
       throw err;
     }
@@ -130,6 +139,7 @@ export function BankPage() {
 
   const actions = { onEdit: openForm, onDelete: setToDelete };
   const total = entries.length;
+  const full = total >= BANK_MAX_ENTRIES;
   const shownKinds = KINDS.filter((k) => active === "all" || active === k.id);
 
   const groupEntries = (kind: BankEntryKindEnum): BankEntry[] => {
@@ -150,13 +160,18 @@ export function BankPage() {
                 ? "No entries yet"
                 : `${countLabel(total)}. Tailoring builds each resume from these and cites them.`}
           </p>
+          {full && (
+            <p id={FULL_NOTE_ID} className="mt-1 text-sm text-foreground">
+              Your bank is full ({BANK_MAX_ENTRIES} entries). Delete some to add more.
+            </p>
+          )}
         </div>
         {total > 0 && (
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="secondary" onClick={() => openFresh("replace")}>
               <RefreshCw className="h-4 w-4" aria-hidden /> Start fresh from a resume
             </Button>
-            <Button onClick={() => openForm(null)}>
+            <Button onClick={() => openForm(null)} disabled={full} aria-describedby={full ? FULL_NOTE_ID : undefined}>
               <Plus className="h-4 w-4" aria-hidden /> Add entry
             </Button>
           </div>

@@ -171,24 +171,35 @@ export async function streamTailorRun(
   const decoder = new TextDecoder();
   let buffer = "";
   let terminal = false;
-  for (;;) {
-    let chunk: ReadableStreamReadResult<Uint8Array>;
-    try {
-      chunk = await reader.read();
-    } catch {
-      break; // an abort or a broken connection: `dropped` below unless aborted
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        break; // an abort or a broken connection: `dropped` below unless aborted
+      }
+      if (chunk.done) break;
+      // Normalize after joining, and keep a trailing "\r" back: its "\n" may open the next chunk.
+      buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n|\r(?!$)/g, "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        if (signal.aborted) return;
+        const event = parseBlock(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (!event) continue;
+        if (event.type === "questions" || event.type === "result" || event.type === "error") terminal = true;
+        onEvent(event);
+      }
     }
-    if (chunk.done) break;
-    // Normalize after joining, and keep a trailing "\r" back: its "\n" may open the next chunk.
-    buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n|\r(?!$)/g, "\n");
-    let end: number;
-    while ((end = buffer.indexOf("\n\n")) !== -1) {
-      if (signal.aborted) return;
-      const event = parseBlock(buffer.slice(0, end));
-      buffer = buffer.slice(end + 2);
-      if (!event) continue;
-      if (event.type === "questions" || event.type === "result" || event.type === "error") terminal = true;
-      onEvent(event);
+  } finally {
+    // However the reading ends (the stream finished, an abort, a broken connection, or an onEvent throw), stop the
+    // body and let go of it, so an unread response doesn't hold the connection open.
+    reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // Already released, or the stream is gone: nothing left to free.
     }
   }
   if (signal.aborted) return;

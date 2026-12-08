@@ -14,6 +14,9 @@ import { SourcePopover } from "./SourcePopover";
 
 const MATCH_CAPTION = "Match with the posting: under 50 needs work · 50 to 74 good · 75+ strong.";
 
+/** A claim's last word at most this long is kept on one line with its markers; a longer one (a URL) may wrap. */
+const MAX_PAIRED_WORD = 24;
+
 const eyebrow = "font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground";
 
 /** The match score, or a line saying the run has none. */
@@ -87,6 +90,8 @@ interface TailorResultProps {
   savedResume: Resume | undefined;
   /** False when the run's resume has been deleted since. */
   saved?: boolean;
+  /** True while the saved resume is being read: nothing is said yet, as the read may find it deleted. */
+  savedLoading?: boolean;
   entries: BankEntry[];
   headingRef: Ref<HTMLHeadingElement>;
   /** Shown beside Show sources (Start over). */
@@ -106,14 +111,48 @@ function numberSources(result: Result): Map<string, number> {
 }
 
 /** The finished run: where it was saved, and a preview of the tailored resume whose lines cite their bank entries. */
-export function TailorResult({ result, savedResume, saved = true, entries, headingRef, actions }: TailorResultProps) {
+export function TailorResult({
+  result,
+  savedResume,
+  saved = true,
+  savedLoading = false,
+  entries,
+  headingRef,
+  actions,
+}: TailorResultProps) {
   const [showSources, setShowSources] = useState(true);
   const byId = new Map(entries.map((e) => [e.id, e]));
   const numbers = numberSources(result);
 
-  const markers = (c: TailorCited) =>
-    showSources &&
-    uniqueIds(c).map((id) => <SourcePopover key={id} n={numbers.get(id)!} entry={byId.get(id)} />);
+  /** A claim's text with its markers, the last word and the markers kept on one line (a marker never wraps alone). */
+  const cited = (c: TailorCited) => {
+    const ids = uniqueIds(c);
+    if (!showSources || ids.length === 0) return c.text;
+    const text = c.text.trimEnd();
+    const lastWord = text.search(/\S*$/);
+    // A very long last word (a URL, "PostgreSQL/MySQL/SQLite") can't be kept whole on a line: let the markers follow it.
+    if (text.length - lastWord > MAX_PAIRED_WORD) {
+      return (
+        <>
+          {text}
+          {ids.map((id) => (
+            <SourcePopover key={id} n={numbers.get(id)!} entry={byId.get(id)} />
+          ))}
+        </>
+      );
+    }
+    return (
+      <>
+        {text.slice(0, lastWord)}
+        <span className="whitespace-nowrap">
+          {text.slice(lastWord)}
+          {ids.map((id) => (
+            <SourcePopover key={id} n={numbers.get(id)!} entry={byId.get(id)} />
+          ))}
+        </span>
+      </>
+    );
+  };
 
   const content = savedResume?.content;
   const pi = content?.personalInfo;
@@ -145,10 +184,7 @@ export function TailorResult({ result, savedResume, saved = true, entries, headi
                   )}
                   <ul className="mt-1 list-disc space-y-1 pl-5 text-[12px] leading-snug">
                     {role.bullets.map((b, j) => (
-                      <li key={j}>
-                        {b.text}
-                        {markers(b)}
-                      </li>
+                      <li key={j}>{cited(b)}</li>
                     ))}
                   </ul>
                 </div>
@@ -164,8 +200,7 @@ export function TailorResult({ result, savedResume, saved = true, entries, headi
             {draft.skills.map((s, i) => (
               <Fragment key={`${s.text}-${i}`}>
                 {i > 0 && ", "}
-                {s.text}
-                {markers(s)}
+                {cited(s)}
               </Fragment>
             ))}
           </p>
@@ -214,12 +249,14 @@ export function TailorResult({ result, savedResume, saved = true, entries, headi
           <h1 ref={headingRef} tabIndex={-1} className="font-display text-2xl font-semibold text-foreground focus:outline-none">
             Your tailored resume
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 min-h-5 text-sm text-muted-foreground">
             {!saved
               ? "The tailored resume was deleted."
               : savedResume
                 ? `Saved as "${savedResume.title}".`
-                : "Saved as a new resume."}
+                : savedLoading
+                  ? null
+                  : "Saved as a new resume."}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

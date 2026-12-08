@@ -78,10 +78,10 @@ export function ExperienceSection() {
                       {...register(`content.workExperience.${i}.startDate`)}
                     />
                   </Field>
-                  <Field label="End" htmlFor={`w-${i}-end`} error={e?.endDate?.message} hint="blank = current">
+                  <Field label="End" htmlFor={`w-${i}-end`} error={e?.endDate?.message} hint="Leave blank if current.">
                     <Input
                       id={`w-${i}-end`}
-                      placeholder="2024-06"
+                      placeholder="YYYY-MM"
                       {...register(`content.workExperience.${i}.endDate`)}
                     />
                   </Field>

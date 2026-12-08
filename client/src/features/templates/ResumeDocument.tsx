@@ -8,7 +8,7 @@ import { normalizeSectionOrder, type SectionKey } from "./sections";
 import { getDocumentFontFamily, getTemplate } from "./templates";
 
 /**
- * The resume document itself — an ATS-safe rendering of the content. This is the
+ * The resume document itself, an ATS-safe rendering of the content. This is the
  * SINGLE source for both the editor's live preview and the Phase 6 PDF export
  * ("preview === PDF"). It uses document fonts (Georgia / Arial), never the app's
  * Newsreader/Inter, and no app accent color.
@@ -20,7 +20,7 @@ const LINK_FIELDS: { key: "linkedin" | "github" | "website"; label: string }[] =
   { key: "website", label: "Website" },
 ];
 
-/** Only treat http(s) URLs as safe to link — never javascript:/data: (stored-XSS guard). */
+/** Only treat http(s) URLs as safe to link, never javascript:/data: (stored-XSS guard). */
 function isHttpUrl(value: string): boolean {
   try {
     const { protocol } = new URL(value);
@@ -172,7 +172,7 @@ export function ResumeDocument({
         className,
       )}
     >
-      {/* Header — plain (classic/modern) or full-bleed banner */}
+      {/* Header: plain (classic/modern) or full-bleed banner */}
       {style.header === "banner" ? (
         <header
           data-testid="doc-header"

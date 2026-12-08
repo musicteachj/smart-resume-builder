@@ -41,7 +41,7 @@ export function EditorTopBar({
 
   return (
     <header className="sticky top-0 z-header flex items-center justify-between gap-3 border-b border-border bg-background/90 px-4 py-2.5 backdrop-blur">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <button
           type="button"
           onClick={() => navigate("/dashboard")}
@@ -53,7 +53,7 @@ export function EditorTopBar({
         <input
           {...register("title")}
           aria-label="Resume title"
-          className="min-w-0 max-w-[40ch] truncate rounded bg-transparent px-1 py-0.5 text-sm font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-[8ch] max-w-[40ch] flex-1 truncate rounded bg-transparent px-1 py-0.5 text-sm font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         <SaveIndicator status={status} detail={errorDetail} />
       </div>

@@ -4,7 +4,7 @@ import { IMPROVED_BULLET } from "./support/aiMocks";
 import { createResumeViaApi, expect, expectAccessible, test } from "./support/fixtures";
 
 /**
- * The live preview renders the résumé itself (fixed paper and ink colors, light in both app
+ * The live preview renders the resume itself (fixed paper and ink colors, light in both app
  * themes, exactly what prints). It's scanned in its own test below; page-level scans leave
  * it out so a dark-mode pass only judges the app chrome.
  */

@@ -89,6 +89,44 @@ describe("QuestionForm", () => {
     ]);
   });
 
+  it("labels the sample only while the answer is still the sample", async () => {
+    renderForm([GAP]);
+    const box = screen.getByRole("textbox", { name: /Where and how/ });
+    const hint = "A sample answer for the demo. Edit it, or replace it with your own.";
+    expect(box).toHaveAccessibleDescription(hint);
+
+    await userEvent.clear(box);
+    expect(screen.queryByText("Sample answer")).not.toBeInTheDocument();
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    expect(box).not.toHaveAccessibleDescription();
+
+    await userEvent.type(box, "I wrote modules for staging.");
+    expect(screen.queryByText("Sample answer")).not.toBeInTheDocument();
+
+    // Back to the sample's exact words: it is the sample again.
+    await userEvent.clear(box);
+    await userEvent.type(box, GAP.suggested_answer!);
+    expect(screen.getByText("Sample answer")).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
+  it("marks the chosen answer with a fill and a check, not color alone, without changing the chips' size", async () => {
+    renderForm([NUMBER]);
+    const yes = screen.getByRole("radio", { name: "I know the number" }).closest("label")!;
+    const no = screen.getByRole("radio", { name: "I don't know it" }).closest("label")!;
+    expect(yes.querySelector("svg")).toBeNull();
+    await userEvent.click(within(no).getByRole("radio"));
+    expect(no).toHaveClass("bg-surface-variant", "border-accent");
+    expect(no.querySelector("svg")).not.toBeNull();
+    expect(yes).not.toHaveClass("bg-surface-variant");
+    expect(yes.querySelector("svg")).toBeNull();
+    // Both chips keep the check's slot and the same weight, so a choice doesn't move its neighbor.
+    for (const chip of [yes, no]) {
+      expect(chip.querySelector("span.h-4.w-4")).not.toBeNull();
+      expect(chip).not.toHaveClass("font-semibold");
+    }
+  });
+
   it("sends has_experience false for \"No, I haven't\"", async () => {
     const onSubmit = renderForm([GAP]);
     await userEvent.click(screen.getByRole("radio", { name: "No, I haven't" }));

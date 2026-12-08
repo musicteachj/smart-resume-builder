@@ -73,7 +73,7 @@ describe("TemplateGallery", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("previews each template in the résumé's own section order", () => {
+  it("previews each template in the resume's own section order", () => {
     const withSections: ResumeContent = { ...content(), summary: "A short summary.", skills: ["Figma"] };
     render(
       <TemplateGallery

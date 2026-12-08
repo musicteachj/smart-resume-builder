@@ -45,6 +45,13 @@ describe("ImportResumeModal", () => {
     expect(screen.queryByText("Please don't upload a real resume.")).not.toBeInTheDocument();
   });
 
+  it("labels the paste box visibly and uses the shared file control", () => {
+    render(<ImportResumeModal open onOpenChange={() => {}} />);
+    expect(screen.getByText("Paste resume text").tagName).toBe("LABEL");
+    expect(screen.getByLabelText("Paste resume text").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Upload resume file").closest("label")).toHaveTextContent("Choose file");
+  });
+
   it("parses pasted text, shows the review, and creates on confirm", async () => {
     parseMutate.mockResolvedValue({ content: parsed, ai_usage: { calls_today: 1, daily_limit: 10 } });
     createMutate.mockResolvedValue({ id: "new-id" });
@@ -71,7 +78,7 @@ describe("ImportResumeModal", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("This demo holds up to 20 resumes.");
     expect(navigate).not.toHaveBeenCalled();
-    // The parsed résumé stays, so the visitor can try again.
+    // The parsed resume stays, so the visitor can try again.
     expect(screen.getByRole("button", { name: /open in editor/i })).toBeInTheDocument();
   });
 
@@ -100,7 +107,7 @@ describe("ImportResumeModal", () => {
   it("shows why a file couldn't be read instead of the generic AI error", async () => {
     render(<ImportResumeModal open onOpenChange={() => {}} />);
     const notes = new File(["Maya Chen, Senior Product Designer"], "notes.txt", { type: "text/plain" });
-    fireEvent.change(screen.getByLabelText("Upload résumé file"), { target: { files: [notes] } });
+    fireEvent.change(screen.getByLabelText("Upload resume file"), { target: { files: [notes] } });
     fireEvent.click(screen.getByRole("button", { name: /parse/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/unsupported file type/i);
@@ -120,7 +127,7 @@ describe("ImportResumeModal", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("AI down");
   });
 
-  it("asks before Start over discards the parsed résumé", async () => {
+  it("asks before Start over discards the parsed resume", async () => {
     parseMutate.mockResolvedValue({ content: parsed, ai_usage: { calls_today: 1, daily_limit: 10 } });
     render(<ImportResumeModal open onOpenChange={() => {}} />);
     fireEvent.change(screen.getByLabelText(/paste/i), { target: { value: "Maya Chen\nSenior Product Designer" } });
@@ -128,7 +135,7 @@ describe("ImportResumeModal", () => {
     await screen.findByRole("button", { name: /open in editor/i });
 
     fireEvent.click(screen.getByRole("button", { name: /start over/i }));
-    expect(await screen.findByText(/discard imported résumé/i)).toBeInTheDocument();
+    expect(await screen.findByText(/discard imported resume/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /open in editor/i })).not.toBeInTheDocument(),

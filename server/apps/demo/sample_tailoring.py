@@ -60,16 +60,12 @@ SAMPLE_BANK_EXTRA: list[dict] = [
 SAMPLE_JOB_POSTING = """Senior Platform Engineer, Developer Experience
 Harborview Systems, Remote (US)
 
-Harborview Systems makes scheduling software for independent clinics. Our platform team keeps about forty
-services deployable, observable, and fast, so the product engineers can ship every day without thinking about
-the machinery underneath. We are hiring a senior engineer to join that team.
+Harborview Systems makes scheduling software for independent clinics. Our platform team keeps about forty services deployable, observable, and fast, so the product engineers can ship every day without thinking about the machinery underneath. We are hiring a senior engineer to join that team.
 
 What you will do
-- Own the deployment pipeline for our services, from commit to production, and make it faster and safer.
-  Show the speedup with numbers: we track deploy time for every service.
+- Own the deployment pipeline for our services, from commit to production, and make it faster and safer. Show the speedup with numbers: we track deploy time for every service.
 - Define our infrastructure as code with Terraform, and review the changes other teams make to it.
-- Run production the way an infrastructure lead would: set reliability targets, run incident reviews, and carry
-  the pager with the rest of the team.
+- Run production the way an infrastructure lead would: set reliability targets, run incident reviews, and carry the pager with the rest of the team.
 - Coach engineers on testing, release safety, and system design, and help hire the next people on the team.
 
 What we are looking for
@@ -81,8 +77,7 @@ What we are looking for
 - Clear writing: runbooks, design notes, and honest incident reviews.
 
 Why Harborview
-Small teams, real ownership, and a calm on-call. We pay in the top quartile for our market, offer
-full health coverage, and give every engineer a learning budget.
+Small teams, real ownership, and a calm on-call. We pay in the top quartile for our market, offer full health coverage, and give every engineer a learning budget.
 """
 
 # Keyed by the kind of question each answers: "topic:<topic>" for a gap question (matched through TOPIC_ALIASES),
