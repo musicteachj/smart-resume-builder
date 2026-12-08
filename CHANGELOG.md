@@ -9,6 +9,15 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+The experience bank and a tailoring workflow built on it. Your experience lives in one place (a bank of roles,
+projects, skills, education, and facts, each saying where it came from), and tailoring a resume to a job posting is now
+a LangGraph workflow that picks entries, asks about gaps and missing numbers, writes a draft where every claim cites
+its bank source, fact-checks it, scores it, and saves a new resume. In the eval, it wrote 0 of 268 unsupported claims
+against 33 of 84 for the old single call, at about $0.02 a run. It replaces the tailor modal, and the visual
+walkthrough fixes that came with it make the interface say "resume" everywhere.
+
 ### Added
 
 - The experience bank API (`apps.bank`): a per-user store of roles, projects, education, skills, and facts at
@@ -48,7 +57,7 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 - A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
   says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
   summary line).
-- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
+- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against the old single
   call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
   268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).
 - Delete a tailoring run (`DELETE /api/ai/tailor-runs/<id>`): a run that is not running is removed with its saved
@@ -70,8 +79,16 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   credit, and "Start over" deletes the run after a confirm. A demo
   guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
   resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
+- Production settings: the per-guest AI budget goes from $0.15 to $0.60 (`AI_VISITOR_BUDGET_USD`, also the new
+  `settings.py` default) and demo starts per IP go from 10 to 3 a day (`DEMO_STARTS_PER_DAY`), so one run's worst-case
+  hold fits at any bank size and a shared network gets 3 guests a day.
+- `deploy/smoke.sh` has a fifth check: an unauthenticated `GET /api/ai/tailor-runs/<zero uuid>` answers 401.
+- New dependencies: `langgraph` and `langgraph-checkpoint-postgres`. The setup task's migrate creates the checkpoint
+  tables.
+- **Deploy order:** run the `PortfolioApps` deploy in portfolio-infra right after this release's deploy; until then the
+  hourly cleanup still runs 1.1.0 code, which fails on guests that own bank or run rows (`docs/DEPLOYMENT.md`).
 
-### Visual walkthrough fixes
+### Fixed
 
 - Source popovers on the tailoring result are named "Source N" for screen readers. A peek puts nothing in the Tab
   order and closes when focus leaves its marker, and a source marker never wraps onto a line by itself.
@@ -96,6 +113,11 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   each view, and the editor sections have one-line descriptions.
 - The legal pages and the sign-in, register, and reset pages share the landing page's footer and gutter. The landing
   page's feature grid shows three across at desktop width, and a failed "New resume" shows a tinted error.
+
+### Security
+
+- LangSmith and LangChain tracing are forced off in `settings.py`, so no resume text can reach a third party through
+  LangGraph.
 
 ### Removed
 
@@ -960,7 +982,8 @@ Project planning and Phase 1 scaffold.
 - Abandoned prior scaffold (pnpm workspaces, `packages/shared`, Prisma schema, implementation
   guide) — superseded by the fresh Django + React plan in `PLAN.md`
 
-[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.17.0...v1.0.0
 [0.17.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.16.0...v0.17.0

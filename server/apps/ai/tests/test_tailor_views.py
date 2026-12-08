@@ -152,7 +152,7 @@ def api(user):
 
 @pytest.fixture
 def guest_setup(guest, settings):
-    settings.AI_VISITOR_BUDGET_USD = Decimal("0.50")  # production's value (James, 2026-12-07), set explicitly
+    settings.AI_VISITOR_BUDGET_USD = Decimal("0.60")  # production's value (James, 2026-12-08), set explicitly
     client = APIClient()
     client.force_authenticate(user=guest)
     return client, Resume.objects.create(user=guest, title="Sample", content=CONTENT)
@@ -331,7 +331,7 @@ def test_start_counts_once_and_answers_do_not(guest, guest_setup, model):
 
 
 @pytest.mark.parametrize(("name", "value", "code"), [
-    ("AI_VISITOR_BUDGET_USD", "0.15", "ai_visitor_used"),  # today's cap: below one start's worst case
+    ("AI_VISITOR_BUDGET_USD", "0.15", "ai_visitor_used"),  # a cap below one start's worst case
     ("AI_MONTHLY_BUDGET_USD", "0.20", "ai_daily_used"),  # the day's room is below it
 ])
 def test_preflight_refusal_is_429_and_refunds_count(guest, guest_setup, model, settings, name, value, code):
@@ -1166,6 +1166,13 @@ def test_another_users_run_and_a_missing_run_cannot_be_deleted(api, user, resume
     assert api.delete(f"{URL}/{uuid.uuid4()}").status_code == 404
     assert APIClient().delete(f"{URL}/{run_id}").status_code == 401
     assert TailorRun.objects.filter(pk=run_id).exists() and _checkpoint_rows(run_id) > 0
+
+
+@pytest.mark.parametrize("demo_mode", [False, True])
+def test_a_signed_out_detail_read_is_401(settings, demo_mode):
+    # deploy/smoke.sh relies on this answer to prove the tailoring routes are mounted (an unknown /api/ai/ path is 404).
+    settings.DEMO_MODE = demo_mode
+    assert APIClient().get(f"{URL}/{uuid.UUID(int=0)}").status_code == 401
 
 
 def test_a_run_with_a_live_lease_is_not_deleted(api, user, resume, model):

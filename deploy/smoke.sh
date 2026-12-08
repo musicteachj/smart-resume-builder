@@ -84,3 +84,7 @@ check "$first_seconds" GET / 200 the_web_app
 check "$later_seconds" GET /health/ready 200 anything
 check "$later_seconds" POST /api/auth/login 404 anything
 check "$later_seconds" GET /api/demo/status 200 the_demo_status
+# The tailoring routes are mounted: a signed-out GET of one run answers 401 (the route exists and asks for a login;
+# the web app's catch-all page or a missing route would not). A GET, never a POST: it costs nothing and the WAF
+# counts only POSTs to /api/ai/.
+check "$later_seconds" GET /api/ai/tailor-runs/00000000-0000-0000-0000-000000000000 401 anything

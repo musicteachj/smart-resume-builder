@@ -551,7 +551,7 @@ AI_PACING_MULTIPLIER = _env_decimal("AI_PACING_MULTIPLIER", "3", minimum="1")
 # A day's allowance is never below this (capped by what the month has left).
 AI_DAILY_FLOOR_USD = _env_decimal("AI_DAILY_FLOOR_USD", "0.50", minimum="0")
 # What one demo guest may spend in all.
-AI_VISITOR_BUDGET_USD = _env_decimal("AI_VISITOR_BUDGET_USD", "0.15", minimum="0")
+AI_VISITOR_BUDGET_USD = _env_decimal("AI_VISITOR_BUDGET_USD", "0.60", minimum="0")
 # An unsettled reservation older than this is charged in full by the sweeper.
 AI_STALE_RESERVATION_MINUTES = _env_int("AI_STALE_RESERVATION_MINUTES", "10", minimum=1)
 

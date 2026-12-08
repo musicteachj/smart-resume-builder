@@ -170,9 +170,9 @@ def test_it_serves_one_host_in_demo_mode_with_migrations_run_by_the_setup_task()
     assert web["RUN_MIGRATIONS"] == "0"
     assert web["AI_PACING_MULTIPLIER"] == "3"
     assert web["AI_DAILY_FLOOR_USD"] == "0.50"
-    assert web["AI_VISITOR_BUDGET_USD"] == "0.15"
+    assert web["AI_VISITOR_BUDGET_USD"] == "0.60"
     assert web["DEMO_STARTS_PER_HOUR"] == "5"
-    assert web["DEMO_STARTS_PER_DAY"] == "10"
+    assert web["DEMO_STARTS_PER_DAY"] == "3"
 
 
 def test_the_monthly_budget_is_a_parameter_not_a_plain_value() -> None:
@@ -665,7 +665,7 @@ def test_runs_that_share_a_commit_get_their_own_group_per_event_and_branch() -> 
 # --- smoke.sh ---------------------------------------------------------------------------------
 
 
-def test_smoke_asks_the_four_addresses_through_the_load_balancer_with_a_time_limit(
+def test_smoke_asks_the_five_addresses_through_the_load_balancer_with_a_time_limit(
     tmp_path: Path,
 ) -> None:
     result = smoke(tmp_path)
@@ -675,6 +675,7 @@ def test_smoke_asks_the_four_addresses_through_the_load_balancer_with_a_time_lim
         f"https://{HOST}/health/ready",
         f"https://{HOST}/api/auth/login",
         f"https://{HOST}/api/demo/status",
+        f"https://{HOST}/api/ai/tailor-runs/00000000-0000-0000-0000-000000000000",
     ]
     for call in result.calls:
         assert f"--connect-to {HOST}:443:{ALB_DNS_NAME}:443" in call
@@ -706,6 +707,12 @@ def test_smoke_fails_a_demo_status_that_is_not_in_demo_mode(tmp_path: Path) -> N
     assert "FAIL: GET /api/demo/status" in result.output
 
 
+def test_smoke_fails_a_tailoring_route_that_does_not_answer_401(tmp_path: Path) -> None:
+    result = smoke(tmp_path, {"FAKE_TAILOR_STATUS": "200"})
+    assert result.status == 1
+    assert "FAIL: GET /api/ai/tailor-runs/00000000-0000-0000-0000-000000000000 did not answer 401" in result.output
+
+
 def test_smoke_fails_a_home_page_without_the_root_element(tmp_path: Path) -> None:
     result = smoke(tmp_path, {"FAKE_CURL_BODY": "<html></html>"})
     assert result.status == 1
@@ -731,7 +738,7 @@ def test_smoke_keeps_retrying_the_first_check_until_it_passes_or_its_deadline_pa
 ) -> None:
     passes = smoke(tmp_path, {"FAKE_CURL_FAIL_FIRST": "2", "SMOKE_FIRST_SECONDS": "20"})
     assert passes.status == 0, passes.output
-    assert len(passes.calls) == 6
+    assert len(passes.calls) == 7
     started = time.monotonic()
     fails = smoke(
         tmp_path,
@@ -758,7 +765,7 @@ def test_smoke_gives_a_later_check_its_own_fresh_deadline_not_what_is_left_of_th
         },
     )
     assert result.status == 0, result.output
-    assert len(result.calls) == 12
+    assert len(result.calls) == 13
 
 
 def test_smoke_fails_the_run_when_a_later_check_never_passes_and_never_asks_for_the_next(
@@ -777,12 +784,12 @@ def test_smoke_fails_the_run_when_a_later_check_never_passes_and_never_asks_for_
     assert not any(call.endswith("/api/auth/login") for call in result.calls)
 
 
-def test_smoke_passes_with_one_request_each_when_all_four_checks_pass_early(
+def test_smoke_passes_with_one_request_each_when_all_five_checks_pass_early(
     tmp_path: Path,
 ) -> None:
     result = smoke(tmp_path)
     assert result.status == 0, result.output
-    assert len(result.calls) == 4
+    assert len(result.calls) == 5
 
 
 @pytest.mark.parametrize(
