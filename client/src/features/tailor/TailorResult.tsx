@@ -85,7 +85,7 @@ interface TailorResultProps {
   result: Result;
   /** The resume the run saved (header, education, projects); undefined while it loads or once it's deleted. */
   savedResume: Resume | undefined;
-  /** False when the run's resume has since been deleted. */
+  /** False when the run's resume has been deleted since. */
   saved?: boolean;
   entries: BankEntry[];
   headingRef: Ref<HTMLHeadingElement>;
@@ -216,7 +216,7 @@ export function TailorResult({ result, savedResume, saved = true, entries, headi
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {!saved
-              ? "The resume this run saved has since been deleted."
+              ? "The tailored resume was deleted."
               : savedResume
                 ? `Saved as "${savedResume.title}".`
                 : "Saved as a new resume."}

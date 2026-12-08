@@ -51,7 +51,8 @@ export function ScoreMeter({
       >
         {/* Full width, scaled from the left: a transform animates without layout (DESIGN.md §5). */}
         <div
-          className={cn("h-full w-full origin-left rounded-full motion-safe:transition-transform motion-safe:duration-300", b.bar)}
+          // Square ends: the track's rounding clips it, so a scaled fill never shows a squashed end.
+          className={cn("h-full w-full origin-left motion-safe:transition-transform motion-safe:duration-300", b.bar)}
           style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>

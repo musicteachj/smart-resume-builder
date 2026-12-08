@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -132,6 +132,34 @@ describe("QuestionForm", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "The number" })).toHaveFocus();
     expect(screen.getByRole("alert")).toHaveTextContent("Write the number");
+  });
+
+  it("doesn't flag an empty answer the moment its choice is made", async () => {
+    renderForm([NUMBER]);
+    await userEvent.click(screen.getByRole("radio", { name: "I know the number" }));
+    await act(() => new Promise((r) => setTimeout(r))); // let any validation finish
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "The number" })).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("drops the answer's message when the answer becomes \"I don't know it\"", async () => {
+    renderForm([NUMBER]);
+    await userEvent.click(screen.getByRole("radio", { name: "I know the number" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue tailoring" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Write the number");
+    await userEvent.click(screen.getByRole("radio", { name: "I don't know it" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("radio", { name: "I know the number" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("asks for a choice on submit, not when focus passes through the choices", async () => {
+    renderForm([NUMBER]);
+    await userEvent.tab(); // the first choice
+    expect(screen.getByRole("radio", { name: "I know the number" })).toHaveFocus();
+    await userEvent.tab(); // on past the group
+    await act(() => new Promise((r) => setTimeout(r))); // let any validation finish
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("checks an answer when the field loses focus", async () => {

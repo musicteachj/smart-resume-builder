@@ -45,5 +45,8 @@ describe("ScoreMeter", () => {
     const fill = screen.getByRole("progressbar").firstElementChild as HTMLElement;
     expect(fill.style.transform).toBe("scaleX(0.82)");
     expect(fill.style.width).toBe("");
+    // The track rounds and clips both ends; a rounded fill would squash its end when scaled down.
+    expect(fill).not.toHaveClass("rounded-full");
+    expect(screen.getByRole("progressbar")).toHaveClass("overflow-hidden", "rounded-full");
   });
 });

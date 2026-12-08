@@ -106,6 +106,13 @@ const EMPTY: Omit<State, "phase"> = {
 export const POLL_MS = 3000;
 export const POLL_GIVE_UP_MS = 5 * 60 * 1000;
 
+/**
+ * Refusals (`apps/ai/refusals.py`) that stop a started run without ending it. Budget refusals release it paused, so
+ * Continue is free; `ai_provider_limit` leaves it failed, so Continue uses one of the run's few retries. Neither
+ * counts as a new AI use.
+ */
+const PAUSED_BY_REFUSAL = new Set(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_provider_limit", "ai_busy"]);
+
 const LOAD_FAILED = "We couldn't load your last tailoring run. Continue it, or start over.";
 
 let announcementId = 0;
@@ -140,7 +147,10 @@ function onEvent(state: State, event: TailorEvent): State {
       const { code, detail, retryAfter } = event;
       const error: RunError = retryAfter === undefined ? { code, detail } : { code, detail, retryAfter };
       // Refused before the run began: the start view stays, with the reason.
-      return { ...state, phase: state.runId ? "error" : "idle", error };
+      if (!state.runId) return { ...state, phase: "idle", error };
+      // A budget refusal once the run exists: the server released it paused, and Continue picks it up at no credit.
+      if (PAUSED_BY_REFUSAL.has(code)) return { ...state, phase: "interrupted", interruption: "paused", error };
+      return { ...state, phase: "error", error };
     }
     case "dropped":
       if (!state.runId) return { ...state, phase: "idle", error: { code: "dropped", detail: FALLBACK } };
@@ -242,6 +252,7 @@ export function useTailorRun(resumeId: string) {
         if (canceled) return;
         if (run.source_resume_id !== resumeId) {
           writeSession(runKey(resumeId), null);
+          writeSession(answersKey(stored), null);
           dispatch({ type: "idle" });
           return;
         }
@@ -331,11 +342,12 @@ export function useTailorRun(resumeId: string) {
           () => {},
         );
       }
-      if (event.type === "result") {
-        // A new resume, and answers saved into the bank.
-        void queryClient.invalidateQueries({ queryKey: getListResumesQueryKey() });
+      // The bank changes during a run: a start fills an empty bank from the resume, and answers are saved into it
+      // (so a question can be about an entry the page hasn't loaded yet).
+      if (event.type === "run" || event.type === "questions" || event.type === "result") {
         void queryClient.invalidateQueries({ queryKey: getBankEntriesListQueryKey() });
       }
+      if (event.type === "result") void queryClient.invalidateQueries({ queryKey: getListResumesQueryKey() });
       dispatch({ type: "event", event });
     },
     [queryClient, resumeId],

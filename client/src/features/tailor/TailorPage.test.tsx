@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   bank: [] as unknown[],
   demo: { demoMode: false, sample: "" },
   extract: vi.fn(),
+  /** The status a read of the tailored resume ("res-2") fails with; 0 when it loads. */
+  savedStatus: 0,
 }));
 
 vi.mock("./stream", () => ({ streamTailorRun: mocks.stream }));
@@ -37,24 +39,27 @@ vi.mock("@/api/generated/bank/bank", async () => {
 });
 vi.mock("@/api/generated/resumes/resumes", () => ({
   getListResumesQueryKey: () => ["/api/resumes/"],
-  useGetResume: (id: string) => ({
-    data: {
-      id,
-      title: id === "res-1" ? "Sample resume: Riley Chen" : "Tailored: Platform Engineer",
-      template: "classic",
-      section_order: [],
-      content: {
-        personalInfo: { name: "Riley Chen" },
-        summary: "",
-        workExperience: [],
-        education: [],
-        skills: [],
-        projects: [],
-      },
-    },
-    isLoading: false,
-    isError: false,
-  }),
+  useGetResume: (id: string) =>
+    id === "res-2" && mocks.savedStatus
+      ? { data: undefined, isLoading: false, isError: true, error: { isAxiosError: true, response: { status: mocks.savedStatus } } }
+      : {
+          data: {
+            id,
+            title: id === "res-1" ? "Sample resume: Riley Chen" : "Tailored: Platform Engineer",
+            template: "classic",
+            section_order: [],
+            content: {
+              personalInfo: { name: "Riley Chen" },
+              summary: "",
+              workExperience: [],
+              education: [],
+              skills: [],
+              projects: [],
+            },
+          },
+          isLoading: false,
+          isError: false,
+        },
   useListResumes: () => ({
     data: [
       { id: "res-0", title: "Backend draft" },
@@ -161,6 +166,7 @@ describe("TailorPage", () => {
     sessionStorage.clear();
     vi.clearAllMocks();
     mocks.bank = [bankEntry({})];
+    mocks.savedStatus = 0;
     mocks.demo = { demoMode: false, sample: SAMPLE };
     useAuthStore.setState({ status: "authenticated", user: { is_guest: false } as never });
     mocks.retrieve.mockResolvedValue(storedRun());
@@ -184,6 +190,37 @@ describe("TailorPage", () => {
     useAuthStore.setState({ status: "authenticated", user: { is_guest: true } as never });
     renderPage();
     expect(screen.getByRole("textbox", { name: "Job posting" })).toHaveValue(SAMPLE);
+  });
+
+  it("takes the demo's sample when it arrives after the page renders, unless the visitor has typed", async () => {
+    mocks.demo = { demoMode: true, sample: SAMPLE };
+    useAuthStore.setState({ status: "authenticated", user: { is_guest: false } as never });
+    renderPage();
+    const posting = screen.getByRole("textbox", { name: "Job posting" });
+    expect(posting).toHaveValue("");
+    act(() => useAuthStore.setState({ user: { is_guest: true } as never })); // the guest session is now known
+    expect(posting).toHaveValue(SAMPLE);
+    await userEvent.type(posting, " Remote.");
+    expect(posting).toHaveValue(`${SAMPLE} Remote.`);
+  });
+
+  it("lets the visitor clear the posting, and keeps it cleared", async () => {
+    renderPage();
+    const posting = screen.getByRole("textbox", { name: "Job posting" });
+    await userEvent.type(posting, "Go");
+    await userEvent.clear(posting);
+    expect(posting).toHaveValue("");
+    await userEvent.tab();
+    expect(posting).toHaveValue("");
+    expect(screen.getByRole("alert")).toHaveTextContent("Paste the job posting, or choose a file.");
+  });
+
+  it("keeps the posting when a refused start returns to the start view", async () => {
+    renderPage();
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), "A posting.");
+    await userEvent.click(screen.getByRole("button", { name: "Start tailoring" }));
+    act(() => emit({ type: "error", code: "ai_daily_used", detail: "Today's demo AI budget is used up." }));
+    expect(screen.getByRole("textbox", { name: "Job posting" })).toHaveValue("A posting.");
   });
 
   it("leaves the posting empty for an account", () => {
@@ -212,6 +249,21 @@ describe("TailorPage", () => {
       new File(["x"], "scan.pdf", { type: "application/pdf" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("That PDF has no text. It may be a scan.");
+  });
+
+  it("counts the posting near its 8,000 limit, and says when it's over", async () => {
+    renderPage();
+    const posting = screen.getByRole("textbox", { name: "Job posting" });
+    await userEvent.click(posting);
+    await userEvent.paste("x".repeat(7000));
+    expect(screen.queryByText(/\/ 8,000/)).not.toBeInTheDocument();
+    await userEvent.paste("x".repeat(1001));
+    expect(screen.getByText("8,001 / 8,000")).toBeInTheDocument();
+    await userEvent.tab();
+    expect(screen.getByRole("alert")).toHaveTextContent("The posting is 8,001 characters. Keep it to 8,000.");
+    await userEvent.click(screen.getByRole("button", { name: "Start tailoring" }));
+    expect(mocks.stream).not.toHaveBeenCalled();
+    expect(posting).toHaveFocus();
   });
 
   it("asks for a posting before it starts", async () => {
@@ -350,8 +402,9 @@ describe("TailorPage", () => {
     );
   });
 
-  it("shows the server's copy for an error, with a way back to the editor", async () => {
+  it("offers Continue, Start over, and the editor after a budget refusal mid-run, with the server's copy", async () => {
     await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
     act(() =>
       emit({
         type: "error",
@@ -359,7 +412,91 @@ describe("TailorPage", () => {
         detail: "Today's demo AI budget is used up. Your answers are already saved in your experience bank.",
       }),
     );
+    expect(screen.getByRole("heading", { level: 1, name: "This run stopped" })).toHaveFocus();
     expect(screen.getByRole("alert")).toHaveTextContent("Today's demo AI budget is used up.");
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("link", { name: "Back to the editor" })).toHaveAttribute("href", "/resumes/res-1");
+    expect(main.getByRole("button", { name: "Start over" })).toBeInTheDocument();
+    await userEvent.click(main.getByRole("button", { name: "Continue" }));
+    expect(mocks.stream).toHaveBeenLastCalledWith(
+      { kind: "continue", runId: "run-1" },
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("keeps a budget refusal at the start on the start view", async () => {
+    renderPage();
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), "A posting.");
+    await userEvent.click(screen.getByRole("button", { name: "Start tailoring" }));
+    act(() => emit({ type: "error", code: "ai_daily_used", detail: "Today's demo AI budget is used up." }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Today's demo AI budget is used up.");
+    expect(screen.getByRole("button", { name: "Start tailoring" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["questions_changed", "These answers don't match the questions this run is asking. Reload the run to see them."],
+    ["run_not_paused", "This run isn't waiting for answers."],
+  ])("offers Continue when the run refuses the answers (%s), with the server's copy", async (code, detail) => {
+    await startRun();
+    act(() => emit({ type: "questions", questions: [GAP] }));
+    await userEvent.click(screen.getByRole("radio", { name: "No, I haven't" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue tailoring" }));
+    act(() => emit({ type: "error", code, detail }));
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
+    await userEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Continue" }));
+    expect(mocks.stream).toHaveBeenLastCalledWith(
+      { kind: "continue", runId: "run-1" },
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("names a question's entry once a refreshed bank has it (filled when the run started)", async () => {
+    mocks.bank = [];
+    renderPage();
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), "A posting.");
+    await userEvent.click(screen.getByRole("button", { name: "Start tailoring" }));
+    mocks.bank = [bankEntry({})]; // the server filled the empty bank from this resume
+    act(() => emit({ type: "run", runId: "run-1" }));
+    act(() =>
+      emit({
+        type: "questions",
+        questions: [{ id: "q-n", kind: "number", topic: "Speed", entry_id: "role-1", text: "How much faster?", suggested_answer: null }],
+      }),
+    );
+    expect(await screen.findByText("From: Senior Software Engineer, Brightwell Commerce")).toBeInTheDocument();
+  });
+
+  it("says the tailored resume was deleted, and doesn't offer to open it", async () => {
+    mocks.savedStatus = 404;
+    await startRun();
+    act(() => emit({ type: "result", result: RESULT, resultResumeId: "res-2" }));
+    expect(screen.getByText("The tailored resume was deleted.")).toBeInTheDocument();
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open tailored resume" })).not.toBeInTheDocument();
+  });
+
+  it("still offers the tailored resume when reading it fails for another reason", async () => {
+    mocks.savedStatus = 500;
+    await startRun();
+    act(() => emit({ type: "result", result: RESULT, resultResumeId: "res-2" }));
+    expect(screen.getByText("Saved as a new resume.")).toBeInTheDocument();
+    expect(screen.queryByText("The tailored resume was deleted.")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open tailored resume" })).toHaveAttribute("href", "/resumes/res-2");
+  });
+
+  it("shows the server's copy for a terminal error, with a way back to the editor", async () => {
+    await startRun();
+    act(() =>
+      emit({
+        type: "error",
+        code: "run_failed",
+        detail: "This run has failed too many times to continue. Please start a new run.",
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("This run has failed too many times");
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Back to the editor" })).toHaveAttribute(
       "href",
       "/resumes/res-1",

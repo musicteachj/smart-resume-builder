@@ -106,6 +106,15 @@ describe("useTailorRun", () => {
     expect(sessionStorage.getItem(runKey(RESUME))).toBeNull();
   });
 
+  it("forgets the answer drafts of a stored run that belongs to another resume", async () => {
+    sessionStorage.setItem(runKey(RESUME), "run-1");
+    sessionStorage.setItem(answersKey("run-1"), "{}");
+    mocks.retrieve.mockResolvedValue(run({ source_resume_id: "someone-else" }));
+    const { result } = setup();
+    await waitFor(() => expect(result.current.phase).toBe("idle"));
+    expect(sessionStorage.getItem(answersKey("run-1"))).toBeNull();
+  });
+
   it("forgets a stored run the server no longer has", async () => {
     sessionStorage.setItem(runKey(RESUME), "run-1");
     mocks.retrieve.mockRejectedValue({ isAxiosError: true, response: { status: 404, data: {} } });
@@ -168,9 +177,32 @@ describe("useTailorRun", () => {
     const { result } = setup();
     act(() => result.current.start("posting"));
     act(() => emit({ type: "run", runId: "run-1" }));
-    act(() => emit({ type: "error", code: "ai_daily_used", detail: "Today's demo AI budget is used up." }));
+    act(() => emit({ type: "error", code: "run_failed", detail: "This run has failed too many times." }));
     expect(result.current.phase).toBe("error");
-    expect(result.current.error).toEqual({ code: "ai_daily_used", detail: "Today's demo AI budget is used up." });
+    expect(result.current.error).toEqual({ code: "run_failed", detail: "This run has failed too many times." });
+  });
+
+  it.each(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_provider_limit", "ai_busy"])(
+    "treats a budget refusal (%s) on a started run as paused: the server copy, and Continue later",
+    (code) => {
+      const { result } = setup();
+      act(() => result.current.start("posting"));
+      act(() => emit({ type: "run", runId: "run-1" }));
+      act(() => emit({ type: "error", code, detail: "Today's demo AI budget is used up." }));
+      expect(result.current.phase).toBe("interrupted");
+      expect(result.current.interruption).toBe("paused");
+      expect(result.current.error?.detail).toBe("Today's demo AI budget is used up.");
+    },
+  );
+
+  it("refreshes the bank when a run starts and when it pauses on questions", () => {
+    const { result } = setup();
+    act(() => result.current.start("posting"));
+    act(() => emit({ type: "run", runId: "run-1" }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/bank/entries"] });
+    invalidate.mockClear();
+    act(() => emit({ type: "questions", questions: [] }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/bank/entries"] });
   });
 
   it("keeps the start view for a refusal before the run began", () => {

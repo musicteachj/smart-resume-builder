@@ -1,5 +1,8 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import type { AxiosError } from "axios";
 import { AlertTriangle, ArrowLeft, FileText, Info, List, RefreshCw } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { Link, useParams } from "react-router-dom";
 
 import { useBankEntriesList } from "@/api/generated/bank/bank";
@@ -20,16 +23,10 @@ import { QuestionForm } from "./QuestionForm";
 import { railState, type RailPhase } from "./railState";
 import { CompactProgress, HowItWorks, PostingHeader, StepList } from "./StepRail";
 import { FactCheck, MatchScore, TailorResult } from "./TailorResult";
+import { POSTING_MAX, postingSchema, type PostingValues } from "./tailorSchema";
 import { useTailorRun, type RunError, type RunPhase } from "./useTailorRun";
 
-const POSTING_MAX = 8000;
 const fmt = (n: number) => n.toLocaleString("en-US");
-
-function postingProblem(text: string): string {
-  if (!text.trim()) return "Paste the job posting, or choose a file.";
-  if (text.length > POSTING_MAX) return `The posting is ${fmt(text.length)} characters. Keep it to ${fmt(POSTING_MAX)}.`;
-  return "";
-}
 
 /** The server's words, plus when to try again if a busy server sent a Retry-After and didn't say. */
 function errorText(error: RunError): string {
@@ -49,6 +46,9 @@ const RETRYABLE = new Set([
   "ai_rate_limited",
   "ai_unavailable",
   "load_failed",
+  // Answers sent for a pause the run has left: continue re-streams its current questions or state.
+  "questions_changed",
+  "run_not_paused",
 ]);
 /** Continue is offered for these, plus any server error (`http_5xx`, from a non-JSON 5xx). */
 const retryable = (code: string) => RETRYABLE.has(code) || /^http_5\d\d$/.test(code);
@@ -140,6 +140,8 @@ export function TailorPage() {
   }
 
   const phase = railPhase(run.phase, run.error, run.runId);
+  // The resume the run saved may have been deleted since: the run's link is cleared, or reading it answers 404.
+  const savedExists = run.resultResumeId !== null && (saved.error as AxiosError | null)?.response?.status !== 404;
   const rail = railState({ steps: run.steps, phase, questions: run.questions, gapQuestions: run.gapQuestions });
   const editorPath = `/resumes/${resumeId}`;
 
@@ -210,7 +212,7 @@ export function TailorPage() {
         <TailorResult
           result={run.result}
           savedResume={run.resultResumeId ? saved.data : undefined}
-          saved={run.resultResumeId !== null}
+          saved={savedExists}
           entries={entries}
           headingRef={headingRef}
           actions={
@@ -242,8 +244,19 @@ export function TailorPage() {
           <div className="flex gap-2.5 rounded-md border border-warning/30 bg-warning/5 p-3 text-sm text-foreground">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
             {interruption === "paused" ? (
-              // A refusal paused it mid-run (the budget, say): no step was cut off, so no step is named.
-              <p>This run stopped before it finished. Continue picks up where it left off; it doesn't use another AI credit.</p>
+              // A refusal paused it mid-run (the budget, say): no step was cut off, so no step is named. The server's
+              // words come first when the refusal arrived on this page.
+              <div className="space-y-1">
+                {run.error && (
+                  <p role="alert" className="font-semibold">
+                    {errorText(run.error)}
+                  </p>
+                )}
+                <p>
+                  This run stopped before it finished. Continue picks up where it left off; it doesn't use another AI
+                  credit.
+                </p>
+              </div>
             ) : (
               <p>
                 <strong className="font-semibold">
@@ -254,8 +267,13 @@ export function TailorPage() {
               </p>
             )}
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             {startOverButton}
+            {interruption === "paused" && (
+              <Button asChild variant="secondary">
+                <Link to={editorPath}>Back to the editor</Link>
+              </Button>
+            )}
             <Button onClick={run.continueRun}>
               <RefreshCw className="h-4 w-4" aria-hidden /> Continue
             </Button>
@@ -318,7 +336,7 @@ export function TailorPage() {
               <List className="h-4 w-4" aria-hidden /> Experience bank
             </Link>
           </Button>
-          {done && run.resultResumeId && (
+          {done && savedExists && (
             <Button asChild size="sm">
               <Link to={`/resumes/${run.resultResumeId}`}>
                 <FileText className="h-4 w-4" aria-hidden /> Open tailored resume
@@ -389,7 +407,30 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
   const fieldId = useId();
   const fileHintId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [problem, setProblem] = useState("");
+  const {
+    register,
+    control,
+    handleSubmit,
+    getValues,
+    setValue,
+    reset,
+    formState: { errors },
+  } = useForm<PostingValues>({
+    resolver: zodResolver(postingSchema),
+    mode: "onTouched",
+    defaultValues: { posting },
+  });
+  const value = useWatch({ control, name: "posting" });
+  const problem = errors.posting?.message;
+  // Every edit goes up to the page, which keeps it (a refused start comes back to this view, and Start over keeps the
+  // posting), so the page's posting differs from the form's only when one arrives late from outside (the demo's
+  // sample, once its status loads): the untouched form takes it.
+  useEffect(() => {
+    if (getValues("posting") !== posting) reset({ posting });
+  }, [posting, getValues, reset]);
+  const { ref: postingRef, ...postingField } = register("posting", {
+    onChange: (e: { target: { value: string } }) => onPostingChange(e.target.value),
+  });
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
   // The file the posting was read from, shown in the upload control in place of "PDF or DOCX".
@@ -429,8 +470,8 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
     setReading(true);
     try {
       const text = await extractFileText(file);
+      setValue("posting", text, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
       onPostingChange(text);
-      setProblem(postingProblem(text));
       setFileName(file.name);
     } catch (err) {
       setFileName("");
@@ -441,15 +482,8 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
     }
   };
 
-  const start = () => {
-    const found = postingProblem(posting);
-    setProblem(found);
-    if (found) {
-      textarea.current?.focus();
-      return;
-    }
-    onStart(posting);
-  };
+  // An invalid posting gets focus (RHF's shouldFocusError) and its message below the field.
+  const start = handleSubmit((values) => onStart(values.posting));
 
   return (
     <div className="space-y-6">
@@ -488,14 +522,7 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
         defaultResumeId={resumeId}
       />
 
-      <form
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          start();
-        }}
-        className="space-y-4"
-      >
+      <form noValidate onSubmit={start} className="space-y-4">
         <div>
           {/* One control around a real, visually hidden file input: the input keeps its keyboard and screen-reader
               behavior (and its name), and the control shows its focus ring. */}
@@ -530,18 +557,16 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
         <div>
           <Label htmlFor={fieldId}>Job posting</Label>
           <Textarea
-            ref={textarea}
+            ref={(el) => {
+              postingRef(el);
+              textarea.current = el;
+            }}
             id={fieldId}
             rows={8}
-            value={posting}
             placeholder="Paste the full job posting here..."
             aria-invalid={problem ? true : undefined}
             aria-describedby={problem ? `${fieldId}-error` : undefined}
-            onChange={(e) => {
-              onPostingChange(e.target.value);
-              if (problem) setProblem(postingProblem(e.target.value));
-            }}
-            onBlur={() => setProblem(postingProblem(posting))}
+            {...postingField}
           />
           <div className="mt-1.5 flex items-start justify-between gap-4">
             {problem ? (
@@ -551,9 +576,9 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
             ) : (
               <span />
             )}
-            {posting.length > POSTING_MAX - 1000 && (
+            {value.length > POSTING_MAX - 1000 && (
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {fmt(posting.length)} / {fmt(POSTING_MAX)}
+                {fmt(value.length)} / {fmt(POSTING_MAX)}
               </span>
             )}
           </div>
