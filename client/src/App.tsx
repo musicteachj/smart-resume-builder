@@ -30,6 +30,7 @@ const TermsPage = lazy(() => import("@/features/legal/TermsPage").then((m) => ({
 const DashboardPage = lazy(() =>
   import("@/features/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
 );
+const BankPage = lazy(() => import("@/features/bank/BankPage").then((m) => ({ default: m.BankPage })));
 const EditorPage = lazy(() => import("@/features/editor/EditorPage").then((m) => ({ default: m.EditorPage })));
 
 function App() {
@@ -65,6 +66,7 @@ function App() {
             <Route element={<ProtectedRoute />}>
               <Route element={<AuthedLayout />}>
                 <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/bank" element={<BankPage />} />
                 <Route element={<AccountsOnlyRoute />}>
                   <Route path="/account" element={<AccountPage />} />
                 </Route>

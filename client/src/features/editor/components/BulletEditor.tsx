@@ -14,6 +14,9 @@ interface BulletEditorProps {
   /** The entry these bullets belong to (e.g. the company), so each control's name is
    * unique across entries: "Bullet 1 from Acme Corp". */
   context?: string;
+  /** Offer "Improve with AI" on each bullet (the editor does; the experience bank doesn't,
+   * since an AI rewrite there could put words in the person's mouth). */
+  improve?: boolean;
 }
 
 const makeId = () =>
@@ -21,7 +24,7 @@ const makeId = () =>
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
 
-export function BulletEditor({ value, onChange, context }: BulletEditorProps) {
+export function BulletEditor({ value, onChange, context, improve = true }: BulletEditorProps) {
   // Stable per-bullet ids, parallel to `value`, so DnD keys survive edits/drags.
   // add/remove/reorder keep them in lockstep with `value` below. If `value` is
   // replaced externally with a different length (e.g. an AI tailor result), we
@@ -70,11 +73,13 @@ export function BulletEditor({ value, onChange, context }: BulletEditorProps) {
               placeholder="Describe an accomplishment, ideally with a metric…"
               className="flex-1"
             />
-            <ImproveBulletButton
-              value={it.text}
-              onAccept={(t) => update(it.index, t)}
-              label={`Improve ${bulletName(it.index)} with AI`}
-            />
+            {improve && (
+              <ImproveBulletButton
+                value={it.text}
+                onAccept={(t) => update(it.index, t)}
+                label={`Improve ${bulletName(it.index)} with AI`}
+              />
+            )}
             <button
               type="button"
               onClick={() => remove(it.index)}

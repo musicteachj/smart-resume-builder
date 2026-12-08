@@ -38,6 +38,14 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   a start, answer, or continue gets 503 `tailor_busy` ("Tailoring is busy right now. Try again in a minute.") with
   nothing counted or saved. `/api/ai/tailor-jd` stays until the new
   tailoring screen replaces it.
+- The Experience bank page (`/bank`), with "Resumes" and "Experience bank" links in the app header. Entries are grouped
+  by kind (roles, projects, skills, education, facts) with a kind filter, and each says where it came from (copied
+  from a resume, your answer while tailoring for a job, the demo's sample, or added or edited by you). Facts sit
+  inside the entry they're about. Add, edit, and delete entries in a dialog (no AI rewrite here: the bank holds your
+  own words); deleting asks first, and closing with unsaved changes asks too. An empty bank offers to copy a resume
+  in, and "Start fresh from a resume" replaces the whole bank after a confirmation that says what it deletes. A full
+  bank and the demo's storage limit show the server's friendly message. Covered by `client/e2e/bank.spec.ts`
+  (Chromium and WebKit, axe in light and dark) and the tablet pass.
 - A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
   says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
   summary line).

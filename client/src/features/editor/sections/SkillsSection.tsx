@@ -10,11 +10,18 @@ export function SkillsSection() {
       control={control}
       name="content.skills"
       render={({ field }) => (
-        <TagInput
-          value={field.value}
-          onChange={field.onChange}
-          placeholder="Add a skill and press Enter"
-        />
+        <>
+          {/* The section's heading says "Skills"; this names the text input itself for screen readers. */}
+          <label htmlFor="skills-input" className="sr-only">
+            Add a skill
+          </label>
+          <TagInput
+            id="skills-input"
+            value={field.value}
+            onChange={field.onChange}
+            placeholder="Add a skill and press Enter"
+          />
+        </>
       )}
     />
   );
