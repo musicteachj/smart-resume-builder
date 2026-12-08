@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -427,5 +427,91 @@ describe("BankPage", () => {
     expect(within(card("Release Radar")).getAllByText("React")).toHaveLength(2);
     expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/);
     error.mockRestore();
+  });
+
+  it("keeps showing the loaded bank when a background refresh fails, with a retry", async () => {
+    const refetch = vi.fn();
+    mocks.list = { data: ENTRIES, isLoading: false, isError: true, refetch } as never;
+    renderPage();
+    expect(card("Senior Software Engineer")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("We couldn't refresh your experience bank.");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  // The first save finds the fact's parent (the role) deleted elsewhere; the refresh drops it. Later saves succeed.
+  async function saveWithDeletedParent() {
+    mocks.patch.mockImplementationOnce(async () => {
+      mocks.list = { ...mocks.list, data: ENTRIES.filter((e) => e.id !== "role-1").map((e) => (e.id === "fact-1" ? { ...e, parent: null } : e)) };
+      throw { isAxiosError: true, response: { status: 400, data: { parent: ['Invalid pk "role-1" - object does not exist.'] } } };
+    });
+    mocks.patch.mockResolvedValue({});
+    const { rerenderPage } = renderPage();
+    await openMenuItem("Options for fact: Release time", "Edit");
+    const dialog = await screen.findByRole("dialog", { name: "Edit fact" });
+    expect(within(dialog).getByLabelText("Attached to")).toHaveValue("role-1");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    const parent = within(dialog).getByLabelText("Attached to");
+    await waitFor(() => expect(parent).toHaveAttribute("aria-invalid", "true"));
+    rerenderPage();
+    return screen.getByRole("dialog", { name: "Edit fact" });
+  }
+
+  it("a fact whose entry was deleted elsewhere says so under Attached to, never in DRF's words", async () => {
+    const dialog = await saveWithDeletedParent();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "That entry was deleted. Choose another, or save it as a standalone fact.",
+    );
+    expect(dialog).not.toHaveTextContent("Invalid pk");
+    refreshedList();
+    // The select and the form agree: no entry chosen, which the select shows as a standalone fact.
+    const select = within(dialog).getByLabelText<HTMLSelectElement>("Attached to");
+    expect(select).toHaveValue("");
+    expect(within(select).getByRole<HTMLOptionElement>("option", { name: "Nothing (a standalone fact)" }).selected).toBe(true);
+    expect(within(select).queryByRole("option", { name: /Senior Software Engineer/ })).not.toBeInTheDocument();
+  });
+
+  it("after a deleted-parent error, saving as is saves a standalone fact", async () => {
+    const dialog = await saveWithDeletedParent();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(mocks.patch).toHaveBeenLastCalledWith({ id: "fact-1", data: expect.objectContaining({ parent: null }) });
+  });
+
+  it("after a deleted-parent error, choosing another entry saves the fact with it", async () => {
+    const dialog = await saveWithDeletedParent();
+    await userEvent.selectOptions(within(dialog).getByLabelText("Attached to"), "proj-1");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(mocks.patch).toHaveBeenLastCalledWith({ id: "fact-1", data: expect.objectContaining({ parent: "proj-1" }) });
+  });
+
+  it("says nothing was copied when a fill finds the bank already has entries", async () => {
+    mocks.list = { data: [], isLoading: false, isError: false };
+    mocks.fill.mockImplementation(async () => {
+      mocks.list = { ...mocks.list, data: ENTRIES };
+      throw { isAxiosError: true, response: { status: 409, data: { code: "bank_not_empty", detail: "Your bank already has entries." } } };
+    });
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Copy from a resume" }));
+    const dialog = await screen.findByRole("dialog", { name: "Copy from a resume" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Copy into my bank" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("status")).toHaveTextContent("Your bank already has entries, so nothing was copied.");
+  });
+
+  it("the filter stays on All after its kind's last entry is deleted, even when that kind comes back", () => {
+    const oneFact = ENTRIES.filter((e) => e.id !== "fact-1");
+    mocks.list = { data: oneFact, isLoading: false, isError: false };
+    const { rerenderPage } = renderPage();
+    act(() => screen.getByRole("button", { name: "Facts 1" }).click());
+    expect(screen.getByRole("button", { name: "Facts 1" })).toHaveAttribute("aria-pressed", "true");
+
+    mocks.list = { data: oneFact.filter((e) => e.id !== "fact-2"), isLoading: false, isError: false };
+    rerenderPage();
+    expect(screen.getByRole("button", { name: /^All / })).toHaveAttribute("aria-pressed", "true");
+
+    mocks.list = { data: oneFact, isLoading: false, isError: false };
+    rerenderPage();
+    expect(screen.getByRole("button", { name: /^All / })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Facts 1" })).toHaveAttribute("aria-pressed", "false");
   });
 });

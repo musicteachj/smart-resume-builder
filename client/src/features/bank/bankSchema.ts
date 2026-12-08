@@ -103,7 +103,9 @@ export interface BankEntryPayload {
 export function defaultValues(entry: BankEntry | null, kind: BankEntryKindEnum = "role"): BankEntryValues {
   return {
     kind: entry?.kind ?? kind,
-    title: entry?.title ?? "",
+    // A fact's label that was derived from its text opens blank, so a save derives it again from the new text. A
+    // label the person typed differs from the derived one and is kept.
+    title: entry?.kind === "fact" && entry.title === labelFrom(entry.detail ?? "") ? "" : (entry?.title ?? ""),
     organization: entry?.organization ?? "",
     location: entry?.location ?? "",
     start_date: entry?.start_date ?? "",
@@ -157,6 +159,9 @@ export function toPayload(v: BankEntryValues): BankEntryPayload {
 }
 
 const BANK_FULL = "Your experience bank is full. Delete an entry to make room.";
+/** Under "Attached to" when the chosen parent no longer exists (DRF says `Invalid pk "..." - object does not exist.`). */
+export const PARENT_GONE = "That entry was deleted. Choose another, or save it as a standalone fact.";
+
 /** For an entry's own save or delete when the server says it's gone (other callers keep their own copy). */
 export const ENTRY_GONE = "This entry was deleted, maybe in another tab.";
 
@@ -165,7 +170,12 @@ export const ENTRY_GONE = "This entry was deleted, maybe in another tab.";
  * 404, which carries no message: Django's text ("No BankEntry matches...") is never shown, and each caller picks its
  * own copy (an entry's save says ENTRY_GONE; a delete counts as done; Start fresh keeps its generic copy).
  */
-export function serverErrors(err: unknown): { fields: Record<string, string>; form?: string; gone?: true } {
+export function serverErrors(err: unknown): {
+  fields: Record<string, string>;
+  form?: string;
+  gone?: true;
+  parentGone?: true;
+} {
   if ((err as AxiosError)?.response?.status === 404) return { fields: {}, gone: true };
   const raw = (err as AxiosError<Record<string, unknown>>)?.response?.data;
   const flat = fieldErrors(err);
@@ -182,5 +192,10 @@ export function serverErrors(err: unknown): { fields: Record<string, string>; fo
   }
   // bank_full (and demo_limit) carry friendly copy in `detail`; keep a fallback for bank_full.
   if (!form && flat.code === "bank_full") form = BANK_FULL;
+  // The parent was deleted (or never was the user's): friendly copy, never DRF's pk text.
+  if (fields.parent && /invalid pk|does not exist/i.test(fields.parent)) {
+    fields.parent = PARENT_GONE;
+    return { fields, form, parentGone: true };
+  }
   return { fields, form };
 }

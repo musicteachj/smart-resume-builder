@@ -216,4 +216,58 @@ describe("BankEntryForm", () => {
     // Fact sits above Short label on screen.
     expect(within(dialog).getByLabelText("Fact")).toHaveFocus();
   });
+
+  it("re-derives a fact's label from its new text when the label was derived", async () => {
+    const FACT: BankEntry = {
+      ...ROLE,
+      id: "f1",
+      kind: "fact",
+      title: "Cut release time from 40 minutes to 6.",
+      detail: "Cut release time from 40 minutes to 6.",
+      bullets: [],
+      parent: null,
+    };
+    const { dialog, onSubmit } = renderForm({ entry: FACT });
+    expect(within(dialog).getByLabelText("Short label")).toHaveValue("");
+    const text = within(dialog).getByLabelText("Fact");
+    await userEvent.clear(text);
+    await userEvent.type(text, "Cut release time from 40 minutes to 5.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith({
+      kind: "fact",
+      title: "Cut release time from 40 minutes to 5.",
+      detail: "Cut release time from 40 minutes to 5.",
+      parent: null,
+    });
+  });
+
+  it("keeps a fact's typed label when its text changes", async () => {
+    const FACT: BankEntry = {
+      ...ROLE,
+      id: "f2",
+      kind: "fact",
+      title: "On-call rotation",
+      detail: "One week in six.",
+      bullets: [],
+      parent: null,
+    };
+    const { dialog, onSubmit } = renderForm({ entry: FACT });
+    expect(within(dialog).getByLabelText("Short label")).toHaveValue("On-call rotation");
+    const text = within(dialog).getByLabelText("Fact");
+    await userEvent.clear(text);
+    await userEvent.type(text, "One week in five.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ title: "On-call rotation", detail: "One week in five." }));
+  });
+
+  it("drops the previous kind's errors when the kind changes", async () => {
+    const { dialog } = renderForm({ entry: null });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("Enter a job title.")).toBeInTheDocument();
+    await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "fact");
+    const label = within(dialog).getByLabelText("Short label");
+    expect(label).not.toHaveAttribute("aria-invalid");
+    expect(within(dialog).queryByText("Enter a job title.")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

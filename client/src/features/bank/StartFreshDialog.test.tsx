@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,14 +111,15 @@ describe("StartFreshDialog", () => {
     expect(dialog).not.toHaveTextContent("Not found.");
   });
 
-  it("refreshes the bank after a refused fill, so the page shows the real bank", async () => {
-    const DETAIL = "Your bank already has entries. Replace it instead.";
-    mocks.fill.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { code: "bank_not_empty", detail: DETAIL } } });
-    const { dialog } = renderDialog("fill");
+  it("refreshes the bank after a refused fill, and keeps the dialog open with the reason", async () => {
+    const LIMIT = "This demo has reached its storage limit.";
+    mocks.fill.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { code: "demo_limit", detail: LIMIT } } });
+    const { dialog, onOpenChange } = renderDialog("fill");
     await userEvent.click(within(dialog).getByRole("radio", { name: "Backend Engineer" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Copy into my bank" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(DETAIL);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(LIMIT);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/bank/entries"] });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
   it("refreshes the bank after a failed replace too", async () => {
@@ -127,6 +128,18 @@ describe("StartFreshDialog", () => {
     await userEvent.click(within(dialog).getByRole("radio", { name: "Backend Engineer" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Replace 12 entries" }));
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/bank/entries"] });
+  });
+
+  it("closes on bank_not_empty once the bank is refreshed, so the page shows the entries", async () => {
+    mocks.fill.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { code: "bank_not_empty", detail: "Your bank already has entries. Replace it instead." } },
+    });
+    const { dialog, onOpenChange } = renderDialog("fill");
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Backend Engineer" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Copy into my bank" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/bank/entries"] });
   });
 });

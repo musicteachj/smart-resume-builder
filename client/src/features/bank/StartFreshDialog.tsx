@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 import { FileText } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
@@ -23,6 +24,8 @@ interface StartFreshDialogProps {
   mode: "fill" | "replace";
   /** How many entries a replace deletes. */
   entryCount: number;
+  /** A fill found the bank already has entries (filled elsewhere): the dialog closed and nothing was copied. */
+  onAlreadyFilled?: () => void;
 }
 
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
@@ -31,7 +34,7 @@ const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
  * Pick a resume to copy into the bank (a plain copy, no AI). In "replace" mode this is also the confirmation: it says
  * what will be deleted, and nothing happens until a resume is chosen and the destructive button pressed.
  */
-export function StartFreshDialog({ open, onOpenChange, mode, entryCount }: StartFreshDialogProps) {
+export function StartFreshDialog({ open, onOpenChange, mode, entryCount, onAlreadyFilled }: StartFreshDialogProps) {
   const queryClient = useQueryClient();
   const groupId = useId();
   const resumes = useListResumes({ query: { enabled: open } });
@@ -77,7 +80,16 @@ export function StartFreshDialog({ open, onOpenChange, mode, entryCount }: Start
       onOpenChange(false);
     } catch (err) {
       // The bank may not be what the page shows (a 409 bank_not_empty means it filled elsewhere): show the real one.
-      void queryClient.invalidateQueries({ queryKey: getBankEntriesListQueryKey() });
+      const refreshed = queryClient.invalidateQueries({ queryKey: getBankEntriesListQueryKey() });
+      if ((err as AxiosError<{ code?: string }>)?.response?.data?.code === "bank_not_empty") {
+        // Copying needs an empty bank. Close once the page has the entries (and "Start fresh"), rather than leave a
+        // dialog whose button can only fail again.
+        await refreshed;
+        setBusy(false);
+        onOpenChange(false);
+        onAlreadyFilled?.();
+        return;
+      }
       setBusy(false);
       setError(
         serverErrors(err).form ??

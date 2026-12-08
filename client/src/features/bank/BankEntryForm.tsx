@@ -121,7 +121,9 @@ function EntryDialog({
     control,
     handleSubmit,
     setError,
+    clearErrors,
     getValues,
+    setValue,
     formState: { errors, isDirty, isSubmitting },
   } = useForm<BankEntryValues>({
     resolver: zodResolver(bankEntrySchema),
@@ -169,11 +171,14 @@ function EntryDialog({
     try {
       await onSubmit(toPayload(values));
     } catch (err) {
-      const { fields, form, gone } = serverErrors(err);
+      const { fields, form, gone, parentGone } = serverErrors(err);
       if (gone) {
         setFormError(ENTRY_GONE);
         return;
       }
+      // The chosen parent is gone (the page refreshes the choices): clear it, so the form holds what the select
+      // shows ("Nothing (a standalone fact)"). Saving as is then saves a standalone fact; or the person picks another.
+      if (parentGone) setValue("parent", "", { shouldDirty: true });
       const placed: string[] = [];
       const unplaced: string[] = [];
       for (const [name, message] of Object.entries(fields)) {
@@ -215,7 +220,11 @@ function EntryDialog({
 
         {!entry && (
           <Field label="Kind" htmlFor={f("kind")}>
-            <NativeSelect id={f("kind")} {...register("kind")}>
+            <NativeSelect
+              id={f("kind")}
+              // Another kind shows other fields: drop the last kind's messages so none lands on the wrong field.
+              {...register("kind", { onChange: () => clearErrors() })}
+            >
               {KINDS.map((k) => (
                 <option key={k.id} value={k.id}>
                   {k.label.charAt(0).toUpperCase() + k.label.slice(1)}

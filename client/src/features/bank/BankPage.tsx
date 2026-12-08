@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Database, FileText, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, Database, FileText, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import {
@@ -50,6 +50,8 @@ export function BankPage() {
   const [toDelete, setToDelete] = useState<BankEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  // A short polite note (role="status"), such as a fill that found the bank already had entries.
+  const [notice, setNotice] = useState("");
 
   const entries = useMemo(() => data ?? [], [data]);
   const view = useMemo(() => {
@@ -68,12 +70,17 @@ export function BankPage() {
     return { byId, counts, nested, children, isNested };
   }, [entries]);
 
-  // A filter whose last entry was deleted falls back to All.
+  // A filter whose last entry was deleted goes back to All, and stays there when that kind comes back.
+  if (filter !== "all" && data && view.counts[filter] === 0) setFilter("all");
   const active: Filter = filter !== "all" && view.counts[filter] === 0 ? "all" : filter;
   const refresh = () => queryClient.invalidateQueries({ queryKey: getBankEntriesListQueryKey() });
 
   const openForm = (entry: BankEntry | null) =>
     setForm((f) => ({ open: true, entry, kind: active === "all" ? "role" : active, opened: f.opened + 1 }));
+  const openFresh = (mode: "fill" | "replace") => {
+    setNotice("");
+    setFresh({ open: true, mode });
+  };
   const closeForm = () => setForm((f) => ({ ...f, open: false }));
 
   const save = async (payload: BankEntryPayload) => {
@@ -82,9 +89,10 @@ export function BankPage() {
       if (form.entry) await patch.mutateAsync({ id: form.entry.id, data: payload });
       else await create.mutateAsync({ data: payload });
     } catch (err) {
-      // Deleted elsewhere (another tab, or a Start fresh there): drop it from the list. The form stays open and
-      // says so (serverErrors turns the 404 into friendly copy).
-      if (serverErrors(err).gone) await refresh();
+      // The entry, or the entry a fact is attached to, was deleted elsewhere (another tab, or a Start fresh there):
+      // refresh the list (and so the "Attached to" choices). The form stays open and says so.
+      const { gone, parentGone } = serverErrors(err);
+      if (gone || parentGone) await refresh();
       throw err;
     }
     await refresh();
@@ -145,7 +153,7 @@ export function BankPage() {
         </div>
         {total > 0 && (
           <div className="flex shrink-0 items-center gap-2">
-            <Button variant="secondary" onClick={() => setFresh({ open: true, mode: "replace" })}>
+            <Button variant="secondary" onClick={() => openFresh("replace")}>
               <RefreshCw className="h-4 w-4" aria-hidden /> Start fresh from a resume
             </Button>
             <Button onClick={() => openForm(null)}>
@@ -155,11 +163,16 @@ export function BankPage() {
         )}
       </div>
 
+      {/* Always in the page, so a new note is announced (politely) when it appears. */}
+      <p role="status" className={notice ? "mt-4 text-sm text-foreground" : "sr-only"}>
+        {notice}
+      </p>
+
       {isLoading ? (
         <div className="mt-16 flex justify-center">
           <Spinner className="h-6 w-6 text-muted-foreground" />
         </div>
-      ) : isError ? (
+      ) : isError && !data ? (
         <Card className="mt-8 px-6 py-10 text-center">
           <p role="alert" className="text-foreground">
             We couldn't load your experience bank.
@@ -168,83 +181,102 @@ export function BankPage() {
             Try again
           </Button>
         </Card>
-      ) : total === 0 ? (
-        <Card className="mt-8 flex flex-col items-center px-6 py-16 text-center">
-          <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-surface-variant text-muted-foreground">
-            <Database className="h-6 w-6" aria-hidden />
-          </span>
-          <h2 className="mt-5 font-display text-2xl font-semibold text-foreground">Fill your experience bank</h2>
-          <p className="mt-2 max-w-sm text-muted-foreground">
-            Copy in a resume you already have, then add the details and numbers that didn't fit on the page. Tailoring
-            only uses what's here.
-          </p>
-          <div className="mt-6 flex items-center gap-2">
-            <Button variant="secondary" onClick={() => openForm(null)}>
-              <Plus className="h-4 w-4" aria-hidden /> Add entry
-            </Button>
-            <Button onClick={() => setFresh({ open: true, mode: "fill" })}>
-              <FileText className="h-4 w-4" aria-hidden /> Copy from a resume
-            </Button>
-          </div>
-        </Card>
       ) : (
         <>
-          <div role="group" aria-label="Show" className="mb-6 mt-7 flex flex-wrap gap-2">
-            {[{ id: "all" as const, plural: "All" }, ...KINDS]
-              .filter((k) => k.id === "all" || view.counts[k.id] > 0)
-              .map((k) => {
-                const pressed = active === k.id;
-                const count = k.id === "all" ? total : view.counts[k.id];
-                return (
-                  <button
-                    key={k.id}
-                    type="button"
-                    aria-pressed={pressed}
-                    onClick={() => setFilter(k.id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                      pressed ? "border-accent ring-2 ring-accent" : "border-border hover:bg-surface-variant",
-                    )}
-                  >
-                    {k.plural} <span className="tabular-nums text-muted-foreground">{count}</span>
-                  </button>
-                );
-              })}
-          </div>
+          {isError && (
+            // A background refresh failed: keep what was loaded, and say it may be out of date.
+            <div
+              role="alert"
+              className="mt-6 flex items-center justify-between gap-4 rounded-md border border-warning/30 bg-warning/5 px-4 py-2.5 text-sm text-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+                We couldn't refresh your experience bank. What you see may be out of date.
+              </span>
+              <Button variant="secondary" size="sm" onClick={() => void refetch?.()}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {total === 0 ? (
+            <Card className="mt-8 flex flex-col items-center px-6 py-16 text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-surface-variant text-muted-foreground">
+                <Database className="h-6 w-6" aria-hidden />
+              </span>
+              <h2 className="mt-5 font-display text-2xl font-semibold text-foreground">Fill your experience bank</h2>
+              <p className="mt-2 max-w-sm text-muted-foreground">
+                Copy in a resume you already have, then add the details and numbers that didn't fit on the page. Tailoring
+                only uses what's here.
+              </p>
+              <div className="mt-6 flex items-center gap-2">
+                <Button variant="secondary" onClick={() => openForm(null)}>
+                  <Plus className="h-4 w-4" aria-hidden /> Add entry
+                </Button>
+                <Button onClick={() => openFresh("fill")}>
+                  <FileText className="h-4 w-4" aria-hidden /> Copy from a resume
+                </Button>
+              </div>
+            </Card>
+          ) : (
+            <>
+              <div role="group" aria-label="Show" className="mb-6 mt-7 flex flex-wrap gap-2">
+                {[{ id: "all" as const, plural: "All" }, ...KINDS]
+                  .filter((k) => k.id === "all" || view.counts[k.id] > 0)
+                  .map((k) => {
+                    const pressed = active === k.id;
+                    const count = k.id === "all" ? total : view.counts[k.id];
+                    return (
+                      <button
+                        key={k.id}
+                        type="button"
+                        aria-pressed={pressed}
+                        onClick={() => setFilter(k.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                          pressed ? "border-accent ring-2 ring-accent" : "border-border hover:bg-surface-variant",
+                        )}
+                      >
+                        {k.plural} <span className="tabular-nums text-muted-foreground">{count}</span>
+                      </button>
+                    );
+                  })}
+              </div>
 
-          <div className="space-y-8">
-            {shownKinds.map((k) => {
-              const list = groupEntries(k.id);
-              if (list.length === 0) return null;
-              const headingId = `bank-group-${k.id}`;
-              return (
-                <section key={k.id} aria-labelledby={headingId}>
-                  <h2
-                    id={headingId}
-                    // An eyebrow label: Inter (the base layer gives headings the display serif).
-                    className="mb-2.5 font-sans text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-                  >
-                    {k.plural}
-                  </h2>
-                  {k.id === "skill" ? (
-                    <SkillsCard skills={list} onEdit={openForm} />
-                  ) : (
-                    <div className="space-y-3">
-                      {list.map((e) => (
-                        <BankEntryCard
-                          key={e.id}
-                          entry={e}
-                          facts={view.nested.get(e.id)}
-                          about={e.parent ? view.byId.get(e.parent)?.title : undefined}
-                          {...actions}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
+              <div className="space-y-8">
+                {shownKinds.map((k) => {
+                  const list = groupEntries(k.id);
+                  if (list.length === 0) return null;
+                  const headingId = `bank-group-${k.id}`;
+                  return (
+                    <section key={k.id} aria-labelledby={headingId}>
+                      <h2
+                        id={headingId}
+                        // An eyebrow label: Inter (the base layer gives headings the display serif).
+                        className="mb-2.5 font-sans text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+                      >
+                        {k.plural}
+                      </h2>
+                      {k.id === "skill" ? (
+                        <SkillsCard skills={list} onEdit={openForm} />
+                      ) : (
+                        <div className="space-y-3">
+                          {list.map((e) => (
+                            <BankEntryCard
+                              key={e.id}
+                              entry={e}
+                              facts={view.nested.get(e.id)}
+                              about={e.parent ? view.byId.get(e.parent)?.title : undefined}
+                              {...actions}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </>
       )}
 
@@ -263,6 +295,7 @@ export function BankPage() {
         mode={fresh.mode}
         entryCount={total}
         onOpenChange={(open) => setFresh((f) => ({ ...f, open }))}
+        onAlreadyFilled={() => setNotice("Your bank already has entries, so nothing was copied.")}
       />
 
       <ConfirmDialog
