@@ -94,3 +94,13 @@ def test_an_answer_is_only_suggested_for_its_own_kind_of_question(guest):
 def test_extra_has_two_projects_and_two_facts():
     kinds = [x["kind"] for x in SAMPLE_BANK_EXTRA]
     assert kinds.count("project") >= 2 and kinds.count("fact") >= 2
+
+
+def test_sample_posting_is_unwrapped():
+    """Each paragraph and list item is one line, so pasting it into the box doesn't carry hard wraps."""
+    lines = [line for line in SAMPLE_JOB_POSTING.split("\n") if line]
+    assert not any(line.startswith(" ") for line in lines)
+    # A line that doesn't end a sentence is a heading, the title block, or a list item, never a wrapped fragment.
+    for line in lines:
+        assert line.startswith("- ") or len(line) < 70 or line[-1] in ".:", line
+    assert "- Own the deployment pipeline" in SAMPLE_JOB_POSTING

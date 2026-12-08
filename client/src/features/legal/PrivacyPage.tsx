@@ -14,7 +14,7 @@ export function PrivacyPage() {
       title="Privacy Policy"
       intro={
         <p>
-          ResumeIQ is a résumé builder run as a personal portfolio project. This page explains, in
+          ResumeIQ is a resume builder run as a personal portfolio project. This page explains, in
           plain language, what we store, what leaves our servers, and how to delete it. The short
           version: the demo has no accounts, so we never ask for your name, email, or password. We
           send text to an AI provider only when you use an AI feature, and we don&apos;t run ads,
@@ -36,13 +36,13 @@ export function PrivacyPage() {
             tied to your name or email, because the demo doesn&apos;t ask for either.
           </li>
           <li>
-            <strong className="font-semibold">Your résumés:</strong> everything you enter in the
+            <strong className="font-semibold">Your resumes:</strong> everything you enter in the
             demo, including the title, template, font, section order, and any details you type into
-            the résumé.
+            the resume.
           </li>
           <li>
             <strong className="font-semibold">Version history:</strong> saved and automatic
-            snapshots of your résumés, so you can look back and restore an earlier version.
+            snapshots of your resumes, so you can look back and restore an earlier version.
           </li>
           <li>
             <strong className="font-semibold">Cover letters:</strong> the letters you save,
@@ -73,22 +73,22 @@ export function PrivacyPage() {
             it belongs to.
           </li>
           <li>
-            <strong className="font-semibold">Generate a summary:</strong> your résumé content.
+            <strong className="font-semibold">Generate a summary:</strong> your resume content.
           </li>
           <li>
-            <strong className="font-semibold">Tailor to a job:</strong> your résumé content and the
+            <strong className="font-semibold">Tailor to a job:</strong> your resume content and the
             job description you paste.
           </li>
           <li>
-            <strong className="font-semibold">Import a résumé:</strong> the text extracted from your
+            <strong className="font-semibold">Import a resume:</strong> the text extracted from your
             file. Files are converted to text in your browser; the file itself is never uploaded.
           </li>
           <li>
-            <strong className="font-semibold">Write a cover letter:</strong> your résumé content and
+            <strong className="font-semibold">Write a cover letter:</strong> your resume content and
             the job description.
           </li>
           <li>
-            <strong className="font-semibold">ATS health check:</strong> your résumé content.
+            <strong className="font-semibold">ATS health check:</strong> your resume content.
           </li>
         </LegalList>
         <p>
@@ -142,7 +142,7 @@ export function PrivacyPage() {
         <p>
           Like most websites, the server keeps technical logs (for example, the time of a request,
           the address requested, your IP address, and your browser type) to keep the service
-          running and secure. These logs don&apos;t contain your résumé text.
+          running and secure. These logs don&apos;t contain your resume text.
           Short-lived rate-limit counters for starting demos also use your IP address and expire
           within a day.
         </p>
@@ -163,7 +163,7 @@ export function PrivacyPage() {
         </p>
         <p>
           Ending your demo (Sign out and end demo) deletes it from the app right away. Deleting a
-          résumé also deletes its version history and its cover letters.
+          resume also deletes its version history and its cover letters.
         </p>
       </LegalSection>
 

@@ -93,8 +93,15 @@ function metaLine(entry: BankEntry): string {
   return "";
 }
 
+/** True when two entries show the same provenance line (source, note, and date), so the second needn't repeat it. */
+function sameSource(a: BankEntry, b: BankEntry): boolean {
+  const pa = provenance(a);
+  const pb = provenance(b);
+  return pa.text === pb.text && pa.fromAnswer === pb.fromAnswer;
+}
+
 /** A fact shown inside the card of the entry it's attached to. */
-function NestedFact({ fact, ...actions }: EntryActions & { fact: BankEntry }) {
+function NestedFact({ fact, showProvenance, ...actions }: EntryActions & { fact: BankEntry; showProvenance: boolean }) {
   return (
     <div className="mt-3 rounded-md bg-surface-variant px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
@@ -104,7 +111,7 @@ function NestedFact({ fact, ...actions }: EntryActions & { fact: BankEntry }) {
         </p>
         <EntryMenu entry={fact} label={`Options for fact: ${fact.title}`} small {...actions} />
       </div>
-      <ProvenanceLine entry={fact} className="mt-1" />
+      {showProvenance && <ProvenanceLine entry={fact} className="mt-1" />}
     </div>
   );
 }
@@ -146,7 +153,7 @@ export function BankEntryCard({ entry, facts = [], about, onEdit, onDelete }: Ba
       )}
       {tags.length > 0 && <Chips tags={tags} />}
       {facts.map((fact) => (
-        <NestedFact key={fact.id} fact={fact} onEdit={onEdit} onDelete={onDelete} />
+        <NestedFact key={fact.id} fact={fact} showProvenance={!sameSource(fact, entry)} onEdit={onEdit} onDelete={onDelete} />
       ))}
       <div className="my-3.5 h-px bg-border" />
       <ProvenanceLine entry={entry} />

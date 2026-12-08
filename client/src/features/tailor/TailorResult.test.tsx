@@ -116,6 +116,22 @@ describe("TailorResult", () => {
     expect(within(preview).getByText("University of Washington")).toBeInTheDocument();
   });
 
+  it("says nothing about where it was saved while the saved resume loads, then says it", () => {
+    const view = (props: { savedResume?: Resume; savedLoading?: boolean; saved?: boolean }) => (
+      <MemoryRouter>
+        <TailorResult result={RESULT} savedResume={undefined} entries={ENTRIES} headingRef={createRef()} {...props} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view({ savedLoading: true }));
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+    expect(screen.queryByText("The tailored resume was deleted.")).not.toBeInTheDocument();
+    // The read answered 404: it was deleted, and "Saved as a new resume." never showed.
+    rerender(view({ savedLoading: false, saved: false }));
+    expect(screen.getByText("The tailored resume was deleted.")).toBeInTheDocument();
+    rerender(view({ savedLoading: false, savedResume: SAVED }));
+    expect(screen.getByText('Saved as "Tailored: Platform Engineer".')).toBeInTheDocument();
+  });
+
   it("numbers each source and shows it on hover", async () => {
     renderResult();
     const marker = screen.getAllByRole("button", { name: "Source 2: Release time went from about 40 minutes to 6." })[0];
@@ -179,6 +195,55 @@ describe("TailorResult", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(marker).toHaveFocus();
+  });
+
+  it("names a source's popover by its Source line", async () => {
+    renderResult();
+    await userEvent.hover(screen.getAllByRole("button", { name: /^Source 1: Senior Software Engineer/ })[0]);
+    expect(await screen.findByRole("dialog", { name: "Source 1" })).toBeInTheDocument();
+  });
+
+  it("keeps a peek out of the Tab order: Tab from the last marker leaves the preview", async () => {
+    renderResult();
+    const markers = screen.getAllByRole("button", { name: /^Source / });
+    // Reach the last marker by Tab from the one before, as a keyboard user does.
+    act(() => markers[markers.length - 2].focus());
+    await userEvent.tab();
+    const last = markers[markers.length - 1];
+    expect(last).toHaveFocus();
+    // Only the focused marker's peek is open: the one it left closed at once.
+    expect(await screen.findAllByRole("dialog")).toHaveLength(1);
+
+    await userEvent.tab();
+    const focused = document.activeElement!;
+    expect(focused.closest("[role=dialog]")).toBeNull();
+    expect(markers).not.toContain(focused);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("keeps each marker on the line of its claim's last word", () => {
+    renderResult();
+    const bullet = screen.getAllByRole("button", { name: /^Source 1: Senior Software Engineer/ })[0];
+    const bulletEnd = bullet.parentElement!;
+    expect(bulletEnd).toHaveClass("whitespace-nowrap");
+    expect(bulletEnd.firstChild!.textContent).toBe("6.");
+    expect(bulletEnd.closest("li")).toHaveTextContent(/^Cut release time from about 40 minutes to 6\.12$/);
+
+    const skill = screen.getByRole("button", { name: /^Source 4: AWS/ });
+    expect(skill.parentElement).toHaveClass("whitespace-nowrap");
+    expect(skill.parentElement!.firstChild!.textContent).toBe("AWS");
+  });
+
+  it("lets a very long last word wrap instead of forcing it, and its markers, onto one line", () => {
+    const long = "PostgreSQL/MySQL/SQLite/DynamoDB/Redis";
+    const result = {
+      ...RESULT,
+      draft: { ...RESULT.draft, skills: [{ text: `Databases: ${long}`, entry_ids: ["skill-1"] }] },
+    };
+    renderResult(result);
+    const marker = screen.getByRole("button", { name: /^Source \d+: AWS/ });
+    expect(marker.parentElement!.querySelector(".whitespace-nowrap")).toBeNull();
+    expect(marker.closest("li, p, span:not([class*=nowrap])")).toHaveTextContent(long);
   });
 
   it("shows one marker for an entry a claim cites twice", () => {

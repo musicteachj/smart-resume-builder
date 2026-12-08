@@ -30,7 +30,7 @@ export function AccountPage() {
       <Card className="mt-6 p-6">
         <h2 className="font-display text-xl font-semibold text-foreground">Delete account</h2>
         <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
-          Permanently delete your account and everything in it: all résumés, saved versions, and
+          Permanently delete your account and everything in it: all resumes, saved versions, and
           cover letters. This happens immediately and can't be undone. See the{" "}
           <Link
             to="/privacy"

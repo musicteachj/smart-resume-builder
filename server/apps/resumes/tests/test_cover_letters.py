@@ -10,7 +10,7 @@ LIST = "/api/cover-letters/"
 def _payload(resume):
     return {
         "resume": str(resume.id),
-        "title": "Acme — PM",
+        "title": "Acme: PM",
         "body": "Dear team…",
         "job_description": "JD",
     }
@@ -29,7 +29,7 @@ class _Req:
 @pytest.mark.django_db
 def test_cover_letter_belongs_to_resume_and_cascades(user, resume):
     cl = CoverLetter.objects.create(
-        user=user, resume=resume, title="Acme — PM", body="Dear team…", job_description="JD"
+        user=user, resume=resume, title="Acme: PM", body="Dear team…", job_description="JD"
     )
     assert cl.id is not None
     assert resume.cover_letters.count() == 1
@@ -70,7 +70,7 @@ def test_create_and_list_scoped_to_resume(auth_client, resume, user):
     res = auth_client.get(f"{LIST}?resume={resume.id}")
     assert res.status_code == 200
     body = res.json()
-    assert len(body) == 1 and body[0]["title"] == "Acme — PM"
+    assert len(body) == 1 and body[0]["title"] == "Acme: PM"
 
 
 @pytest.mark.django_db

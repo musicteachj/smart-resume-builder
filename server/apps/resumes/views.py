@@ -48,7 +48,7 @@ def filter_by_resume_param(request, qs):
 )
 class ResumeViewSet(viewsets.ModelViewSet):
     """CRUD for the authenticated user's resumes, plus a duplicate action.
-    All queries are scoped to request.user — a user can never see or touch
+    All queries are scoped to request.user: a user can never see or touch
     another user's resume (returns 404)."""
 
     serializer_class = ResumeSerializer

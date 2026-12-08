@@ -13,7 +13,7 @@ import { aiErrorMessage } from "./aiError";
 import { applyAiUsage } from "./aiUsage";
 import { ScoreMeter } from "./ScoreMeter";
 
-/** ATS health check — scores the current résumé (no job description) and lists fixes. */
+/** ATS health check: scores the current resume (no job description) and lists fixes. */
 export function AtsHealthModal({ onClose }: { onClose: () => void }) {
   const { getValues } = useFormContext<EditorValues>();
   const check = useAtsHealthCheck();
@@ -41,12 +41,12 @@ export function AtsHealthModal({ onClose }: { onClose: () => void }) {
       }}
       size="lg"
       title="ATS health check"
-      description="An ATS-readiness score for your résumé, with specific fixes. No job description needed."
+      description="An ATS-readiness score for your resume, with specific fixes. No job description needed."
     >
       <div className="space-y-5">
         {check.isPending ? (
           <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
-            <Spinner className="h-4 w-4" /> Analyzing your résumé…
+            <Spinner className="h-4 w-4" /> Analyzing your resume…
           </div>
         ) : error ? (
           <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">

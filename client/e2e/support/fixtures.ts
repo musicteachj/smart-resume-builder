@@ -80,7 +80,7 @@ export const SAMPLE_CONTENT: ResumeContent = {
   projects: [],
 };
 
-/** Create a résumé for a signed-in user straight through the API. */
+/** Create a resume for a signed-in user straight through the API. */
 export async function createResumeViaApi(
   page: Page,
   user: SignedInUser,
@@ -170,7 +170,7 @@ export async function installMocks(page: Page) {
   await mockTurnstile(page);
 }
 
-/** On the demo landing, press "Try the live demo" and wait for the sample résumé's editor. Returns its id. */
+/** On the demo landing, press "Try the live demo" and wait for the sample resume's editor. Returns its id. */
 export async function startDemo(page: Page): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: "Try the live demo" }).click();
@@ -179,7 +179,7 @@ export async function startDemo(page: Page): Promise<string> {
 }
 
 /**
- * Expire a demo guest (the owner of this résumé; every guest if omitted) and run the cleanup.
+ * Expire a demo guest (the owner of this resume; every guest if omitted) and run the cleanup.
  * Synchronous, so the next step sees the result. Pass the id in specs: they run in parallel
  * against one database, and expiring every guest would end the other specs' demos.
  */

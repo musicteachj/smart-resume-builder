@@ -1,4 +1,4 @@
-/** Shared formatting helpers for the résumé document and its exports, so the rendered
+/** Shared formatting helpers for the resume document and its exports, so the rendered
  * preview, the PDF, the DOCX, and the plain-text output all read identically. */
 
 const MONTHS = [

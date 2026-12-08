@@ -15,7 +15,7 @@ const q = (kind: TailorQuestion["kind"], id: string = kind): TailorQuestion => (
 });
 
 const view = (input: Partial<RailInput>) => {
-  const rail = railState({ steps: [], phase: "idle", questions: [], gapQuestions: [], ...input });
+  const rail = railState({ steps: [], phase: "idle", questions: [], ...input });
   return {
     ...rail,
     states: rail.items.map((i) => i.state),
@@ -49,15 +49,13 @@ describe("railState", () => {
     expect(rail.states.slice(0, 2)).toEqual(["done", "running"]);
     expect(rail.summaries[0]).toBe("Picked 12 of 22 entries");
     expect(rail.summaries[1]).toBe("Comparing the posting with your bank");
-    expect(rail.latest).toBe("Picked 12 of 22 entries");
   });
 
-  it("counts the questions by kind once they are known, and waits on the answers", () => {
+  it("keeps the server's Find gaps summary while waiting on the answers", () => {
     const rail = view({
       phase: "paused",
-      steps: [s("select"), s("find_gaps", "Found 2 questions to ask")],
+      steps: [s("select"), s("find_gaps", "1 gap, 1 missing number")],
       questions: [q("gap", "a"), q("number", "b")],
-      gapQuestions: [q("gap", "a"), q("number", "b")],
     });
     expect(rail.summaries[1]).toBe("1 gap, 1 missing number");
     expect(rail.states[2]).toBe("paused");
@@ -65,29 +63,23 @@ describe("railState", () => {
     expect(rail.current).toBe(2);
   });
 
-  it("pluralizes the counts and adds conflicts", () => {
-    const rail = view({
-      phase: "paused",
-      steps: [s("select"), s("find_gaps")],
-      questions: [],
-      gapQuestions: [q("gap", "a"), q("gap", "b"), q("number", "c"), q("number", "d"), q("conflict", "e")],
-    });
-    expect(rail.summaries[1]).toBe("2 gaps, 2 missing numbers, 1 conflict");
+  it("gives each step the same line live and after a reload (one source: the steps)", () => {
+    const steps = [s("select", "Picked 9 of 14 entries"), s("find_gaps", "1 gap, 1 missing number"), s("ask", "Got answers to 2 of 2 questions")];
+    // Live: the questions were on screen moments ago. Restored: only the steps came back.
+    const live = view({ phase: "running", steps, questions: [q("gap", "a"), q("number", "b")] });
+    const restored = view({ phase: "stopped", steps });
+    expect(live.summaries.slice(0, 3)).toEqual(restored.summaries.slice(0, 3));
+    expect(live.summaries[1]).toBe("1 gap, 1 missing number");
   });
 
   it("goes to the answers step (not Write) while answers are being sent", () => {
-    const rail = view({
-      phase: "running",
-      steps: [s("select"), s("find_gaps")],
-      questions: [q("gap")],
-      gapQuestions: [q("gap")],
-    });
+    const rail = view({ phase: "running", steps: [s("select"), s("find_gaps")], questions: [q("gap")] });
     expect(rail.current).toBe(2);
     expect(rail.states[2]).toBe("running");
   });
 
   it("says nothing was asked when the run went straight to writing", () => {
-    const rail = view({ phase: "running", steps: [s("select"), s("find_gaps", "Found nothing to ask")] });
+    const rail = view({ phase: "running", steps: [s("select"), s("find_gaps", "No gaps found")] });
     expect(rail.current).toBe(3);
     expect(rail.states[2]).toBe("skipped");
     expect(rail.summaries[2]).toBe("Nothing to ask");
@@ -96,16 +88,16 @@ describe("railState", () => {
   it("follows the rewrite loop: rewrite, fact-check, ask, rewrite again", () => {
     const steps = [
       s("select"),
-      s("find_gaps", "Found nothing to ask"),
+      s("find_gaps", "No gaps found"),
       s("rewrite", "Wrote draft 1: 1 role, 4 bullets, 4 skills"),
       s("fact_check", "Flagged 1 claim, 1 question to ask"),
     ];
-    const paused = view({ phase: "paused", steps, questions: [q("conflict")], gapQuestions: [] });
+    const paused = view({ phase: "paused", steps, questions: [q("conflict")] });
     expect(paused.current).toBe(2);
     expect(paused.states[2]).toBe("paused");
     expect(paused.summaries[3]).toBe("Wrote draft 1: 1 role, 4 bullets, 4 skills");
     // The conflict came from the fact-check, so Find gaps keeps the server's words.
-    expect(paused.summaries[1]).toBe("Found nothing to ask");
+    expect(paused.summaries[1]).toBe("No gaps found");
 
     const answered = [...steps, s("ask", "Got answers to 1 of 1 question")];
     const rewriting = view({ phase: "running", steps: answered });
@@ -143,7 +135,7 @@ describe("railState", () => {
     expect(rail.states).toEqual(["done", "done", "skipped", "done", "done", "done"]);
     expect(rail.summaries[5]).toBe("Match score 82 of 100, strong");
     expect(rail.current).toBeNull();
-    expect(rail.latest).toBe("Finished after 1 rewrite");
+    expect(rail.progress).toEqual({ headline: "All steps done", detail: "Finished after 1 rewrite" });
   });
 
   it("marks the step that was going as interrupted when the run stopped", () => {
@@ -155,10 +147,11 @@ describe("railState", () => {
   });
 
   it("doesn't guess the next step when a run stopped right after Find gaps", () => {
-    const rail = view({ phase: "stopped", steps: [s("select"), s("find_gaps", "Found 2 questions to ask")] });
+    const rail = view({ phase: "stopped", steps: [s("select"), s("find_gaps", "1 gap, 1 missing number")] });
     expect(rail.current).toBeNull();
     expect(rail.states).toEqual(["done", "done", "waiting", "waiting", "waiting", "waiting"]);
-    expect(rail.lastDone).toEqual({ label: "Find gaps", gerund: "finding gaps" });
+    expect(rail.lastDone).toEqual({ label: "Find gaps", gerund: "finding gaps", summary: "1 gap, 1 missing number" });
+    expect(rail.progress).toEqual({ headline: "Stopped after Find gaps", detail: "1 gap, 1 missing number" });
   });
 
   it("doesn't guess after a score either, or after a fact-check with nothing known to ask", () => {
@@ -168,5 +161,50 @@ describe("railState", () => {
     expect(view({ phase: "stopped", steps: [...steps, s("score")] }).current).toBeNull();
     // With the questions known, the run was sending answers: that step was going.
     expect(view({ phase: "stopped", steps, questions: [q("conflict")] }).current).toBe(2);
+  });
+
+  it("holds the next step, not interrupted, when a refusal paused the run between steps", () => {
+    const rail = view({ phase: "held", steps: [s("select"), s("find_gaps"), s("ask"), s("rewrite")] });
+    expect(rail.current).toBe(4);
+    expect(rail.states[4]).toBe("held");
+    expect(rail.summaries[4]).toBe("Paused");
+    expect(rail.states).not.toContain("interrupted");
+    expect(rail.summaries).not.toContain("Interrupted");
+    expect(rail.progress).toEqual({ headline: "Step 5 of 6: Fact-check", detail: "Paused" });
+  });
+
+  it("doesn't guess the held step when it can't be known, and says where it paused", () => {
+    const rail = view({ phase: "held", steps: [s("select"), s("find_gaps", "1 gap, 1 missing number")] });
+    expect(rail.current).toBeNull();
+    expect(rail.states).not.toContain("interrupted");
+    expect(rail.progress).toEqual({ headline: "Paused after Find gaps", detail: "1 gap, 1 missing number" });
+  });
+
+  describe("the compact (tablet) progress line", () => {
+    const wrote = [s("select"), s("find_gaps", "No gaps found"), s("rewrite", "Wrote draft 1: 1 role, 4 bullets, 4 skills")];
+
+    it("pairs the running step with its own line, not the previous step's summary", () => {
+      expect(view({ phase: "running", steps: [s("select", "Picked 12 of 22 entries")] }).progress).toEqual({
+        headline: "Step 2 of 6: Find gaps",
+        detail: "Comparing the posting with your bank",
+      });
+    });
+
+    it("says Interrupted for the step a drop cut off, never the last step's summary", () => {
+      const { progress } = view({ phase: "stopped", steps: wrote });
+      expect(progress).toEqual({ headline: "Step 5 of 6: Fact-check", detail: "Interrupted" });
+      expect(progress.detail).not.toContain("Wrote draft");
+    });
+
+    it("waits for you on the answers step", () => {
+      expect(view({ phase: "paused", steps: [s("select"), s("find_gaps")], questions: [q("gap")] }).progress).toEqual({
+        headline: "Step 3 of 6: Your answers",
+        detail: "Waiting for you",
+      });
+    });
+
+    it("says nothing before a run", () => {
+      expect(view({}).progress).toEqual({ headline: "", detail: "" });
+    });
   });
 });

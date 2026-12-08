@@ -1117,7 +1117,7 @@ paths:
       operationId: list_resumes
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       tags:
       - resumes
@@ -1136,7 +1136,7 @@ paths:
       operationId: create_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       tags:
       - resumes
@@ -1166,7 +1166,7 @@ paths:
       operationId: get_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -1191,7 +1191,7 @@ paths:
       operationId: update_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -1228,7 +1228,7 @@ paths:
       operationId: patch_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -1264,7 +1264,7 @@ paths:
       operationId: delete_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -1286,7 +1286,7 @@ paths:
       operationId: duplicate_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -2044,7 +2044,7 @@ components:
     ResumeList:
       type: object
       description: |-
-        Lightweight representation for the dashboard list — omits the heavy
+        Lightweight representation for the dashboard list: omits the heavy
         `content` blob, exposing only what resume cards render (incl. skills for
         the chips).
       properties:

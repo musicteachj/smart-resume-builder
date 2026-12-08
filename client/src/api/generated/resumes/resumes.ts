@@ -81,7 +81,7 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
 
 /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const listResumes = (
@@ -172,7 +172,7 @@ export function useListResumes<TData = Awaited<ReturnType<typeof listResumes>>, 
 
 /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const createResume = (
@@ -238,7 +238,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
     /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const getResume = (
@@ -329,7 +329,7 @@ export function useGetResume<TData = Awaited<ReturnType<typeof getResume>>, TErr
 
 /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const updateResume = (
@@ -396,7 +396,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
     /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const patchResume = (
@@ -463,7 +463,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
     /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const deleteResume = (
@@ -527,7 +527,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
     /**
  * CRUD for the authenticated user's resumes, plus a duplicate action.
- * All queries are scoped to request.user — a user can never see or touch
+ * All queries are scoped to request.user: a user can never see or touch
  * another user's resume (returns 404).
  */
 export const duplicateResume = (

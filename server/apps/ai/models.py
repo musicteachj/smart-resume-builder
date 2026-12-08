@@ -5,7 +5,7 @@ from django.db import models
 
 
 class AIUsageLog(models.Model):
-    """One row per AI call (success or failure) — cost-protection audit trail."""
+    """One row per AI call (success or failure): cost-protection audit trail."""
 
     FEATURE_CHOICES = [
         ("improve-bullet", "Improve bullet"),

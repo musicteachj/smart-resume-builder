@@ -38,3 +38,12 @@ describe("Modal confirmDiscard", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
+
+describe("Modal scrim", () => {
+  it("uses the fixed scrim token, not the theme ink", () => {
+    renderModal(false);
+    const overlay = document.querySelector("[data-state='open'].fixed.inset-0");
+    expect(overlay).toHaveClass("bg-scrim/50");
+    expect(overlay).not.toHaveClass("bg-foreground/50");
+  });
+});

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   extract: vi.fn(),
   /** The status a read of the tailored resume ("res-2") fails with; 0 when it loads. */
   savedStatus: 0,
+  /** True while the read of the tailored resume ("res-2") is still going. */
+  savedLoading: false,
 }));
 
 vi.mock("./stream", () => ({ streamTailorRun: mocks.stream }));
@@ -40,7 +42,9 @@ vi.mock("@/api/generated/bank/bank", async () => {
 vi.mock("@/api/generated/resumes/resumes", () => ({
   getListResumesQueryKey: () => ["/api/resumes/"],
   useGetResume: (id: string) =>
-    id === "res-2" && mocks.savedStatus
+    id === "res-2" && mocks.savedLoading
+      ? { data: undefined, isLoading: true, isError: false, error: null }
+      : id === "res-2" && mocks.savedStatus
       ? { data: undefined, isLoading: false, isError: true, error: { isAxiosError: true, response: { status: mocks.savedStatus } } }
       : {
           data: {
@@ -167,6 +171,7 @@ describe("TailorPage", () => {
     vi.clearAllMocks();
     mocks.bank = [bankEntry({})];
     mocks.savedStatus = 0;
+    mocks.savedLoading = false;
     mocks.demo = { demoMode: false, sample: SAMPLE };
     useAuthStore.setState({ status: "authenticated", user: { is_guest: false } as never });
     mocks.retrieve.mockResolvedValue(storedRun());
@@ -241,6 +246,18 @@ describe("TailorPage", () => {
     expect(input.closest("label")).not.toHaveTextContent("PDF or DOCX");
   });
 
+  it("clears the file's name when the user edits the posting text", async () => {
+    mocks.extract.mockResolvedValue("Platform Engineer at Northgate Logistics.");
+    renderPage();
+    const input = screen.getByLabelText("Upload a PDF or DOCX of the posting");
+    await userEvent.upload(input, new File(["%PDF"], "northgate-posting.pdf", { type: "application/pdf" }));
+    expect(await screen.findByRole("textbox", { name: "Job posting" })).toHaveValue("Platform Engineer at Northgate Logistics.");
+    expect(input.closest("label")).toHaveTextContent("northgate-posting.pdf");
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), " More.");
+    expect(input.closest("label")).not.toHaveTextContent("northgate-posting.pdf");
+    expect(input.closest("label")).toHaveTextContent("PDF or DOCX");
+  });
+
   it("shows why a file couldn't be read", async () => {
     mocks.extract.mockRejectedValue(new Error("That PDF has no text. It may be a scan."));
     renderPage();
@@ -287,14 +304,14 @@ describe("TailorPage", () => {
     expect(within(rail()).getByText("Picked 12 of 22 entries")).toBeInTheDocument();
     expect(liveRegion()).toHaveTextContent("Pick experience done: Picked 12 of 22 entries");
 
-    act(() => emit({ type: "step", step: "find_gaps", summary: "Found 1 question to ask" }));
-    expect(liveRegion()).toHaveTextContent("Find gaps done: Found 1 question to ask");
+    act(() => emit({ type: "step", step: "find_gaps", summary: "1 gap" }));
+    expect(liveRegion()).toHaveTextContent("Find gaps done: 1 gap");
   });
 
   it("pauses on questions, focuses them, and sends a declined answer", async () => {
     await startRun();
     act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
-    act(() => emit({ type: "step", step: "find_gaps", summary: "Found 1 question to ask" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "1 gap" }));
     act(() => emit({ type: "questions", questions: [GAP] }));
 
     const heading = screen.getByRole("heading", { level: 1, name: "One question before writing" });
@@ -370,7 +387,7 @@ describe("TailorPage", () => {
   it("words a drop by the last finished step when the next one can't be known", async () => {
     await startRun();
     act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
-    act(() => emit({ type: "step", step: "find_gaps", summary: "Found 2 questions to ask" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "1 gap, 1 missing number" }));
     act(() => emit({ type: "dropped" }));
     expect(screen.getByText("It dropped after finding gaps.")).toBeInTheDocument();
     expect(within(rail()).queryByText("Interrupted")).not.toBeInTheDocument();
@@ -553,7 +570,7 @@ describe("TailorPage", () => {
         status: "paused",
         steps: [
           { step: "select", summary: "Picked 12 of 22 entries", at: "" },
-          { step: "find_gaps", summary: "Found 1 question to ask", at: "" },
+          { step: "find_gaps", summary: "1 gap", at: "" },
         ],
         pending_questions: [GAP],
       }),
@@ -584,5 +601,161 @@ describe("TailorPage", () => {
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(within(progress).getByText("Pick experience")).toBeInTheDocument();
+  });
+
+  it("reads the top bar title as one phrase, with a pause before the resume's name", () => {
+    renderPage();
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByText("Tailor to job description, Sample resume: Riley Chen")).toHaveClass("sr-only");
+    // The visible line ("Tailor to job description · Sample resume: Riley Chen") is hidden from screen readers.
+    expect(within(banner).getByText("Sample resume: Riley Chen").closest("[aria-hidden]")).not.toBeNull();
+  });
+
+  it("keeps the page from scrolling when the visually hidden file input takes focus", () => {
+    renderPage();
+    expect(screen.getByLabelText("Upload a PDF or DOCX of the posting").closest("label")).toHaveClass("relative");
+  });
+
+  it.each(["ai_visitor_used", "ai_off"])(
+    "doesn't offer Continue when a refusal (%s) can't pass for this visitor: the editor is the primary way on",
+    async (code) => {
+      await startRun();
+      act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+      act(() => emit({ type: "error", code, detail: "You've used this demo's live AI allowance." }));
+      expect(screen.getByRole("heading", { level: 1, name: "This run stopped" })).toHaveFocus();
+      expect(screen.getByRole("alert")).toHaveTextContent("You've used this demo's live AI allowance.");
+      expect(
+        screen.getByText("This run stopped before it finished. Answers you already gave are saved in your experience bank."),
+      ).toBeInTheDocument();
+      const main = within(screen.getByRole("main"));
+      expect(main.queryByRole("button", { name: /Continue/ })).not.toBeInTheDocument();
+      expect(main.getByRole("link", { name: "Back to the editor" })).toHaveClass("bg-accent");
+      expect(main.getByRole("button", { name: "Start over" })).not.toHaveClass("bg-accent");
+    },
+  );
+
+  it.each(["ai_daily_used", "ai_busy"])(
+    "keeps Continue as the primary action after a refusal (%s) that passes",
+    async (code) => {
+      await startRun();
+      act(() => emit({ type: "error", code, detail: "Today's live AI budget for the demo is used up." }));
+      const main = within(screen.getByRole("main"));
+      expect(main.getByRole("button", { name: "Continue" })).toHaveClass("bg-accent");
+      expect(main.getByRole("link", { name: "Back to the editor" })).not.toHaveClass("bg-accent");
+    },
+  );
+
+  it("shows the provider limit as a failed stop: detail, Continue, and an Interrupted rail", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "error", code: "ai_provider_limit", detail: "The AI service is at its limit." }));
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("alert")).toHaveTextContent("The AI service is at its limit.");
+    expect(main.getByText(/^It stopped/)).toBeInTheDocument();
+    expect(main.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    expect(within(rail()).getByText("Interrupted")).toBeInTheDocument();
+  });
+
+  it("keeps Continue for a restored pause, whose refusal isn't known", async () => {
+    sessionStorage.setItem(runKey("res-1"), "run-1");
+    mocks.retrieve.mockResolvedValue(storedRun({ status: "paused", pending_questions: [] }));
+    renderPage();
+    const main = within(await screen.findByRole("main"));
+    expect(await main.findByRole("button", { name: "Continue" })).toHaveClass("bg-accent");
+    expect(main.getByRole("link", { name: "Back to the editor" })).not.toHaveClass("bg-accent");
+  });
+
+  it("doesn't mark a step interrupted when a refusal paused the run", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "No gaps found" }));
+    act(() => emit({ type: "step", step: "rewrite", summary: "Wrote draft 1: 1 role, 4 bullets, 4 skills" }));
+    act(() => emit({ type: "error", code: "ai_daily_used", detail: "Today's live AI budget for the demo is used up." }));
+    expect(within(rail()).queryByText("Interrupted")).not.toBeInTheDocument();
+    const factCheck = within(rail()).getAllByRole("listitem")[4]!;
+    expect(factCheck).toHaveTextContent("Fact-check");
+    expect(factCheck).toHaveTextContent("Paused");
+    const progress = screen.getByRole("region", { name: "Progress" });
+    expect(progress).toHaveTextContent("Step 5 of 6: Fact-check · Paused");
+  });
+
+  it("pairs the tablet bar's step with its own status after a drop, not the last step's summary", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "No gaps found" }));
+    act(() => emit({ type: "step", step: "rewrite", summary: "Wrote draft 1: 1 role, 4 bullets, 4 skills" }));
+    act(() => emit({ type: "dropped" }));
+    const progress = screen.getByRole("region", { name: "Progress" });
+    expect(progress).toHaveTextContent("Step 5 of 6: Fact-check · Interrupted");
+    expect(progress).not.toHaveTextContent("Wrote draft");
+  });
+
+  it("shows the same Find gaps line live and after a reload", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "1 gap" }));
+    act(() => emit({ type: "questions", questions: [GAP] }));
+    const liveGaps = within(within(rail()).getAllByRole("listitem")[1]!);
+    expect(liveGaps.getByText("Find gaps, done")).toHaveClass("sr-only");
+    expect(liveGaps.getByText("1 gap")).toBeInTheDocument();
+
+    // The same run, read back after a reload once the answers were in.
+    sessionStorage.setItem(runKey("res-1"), "run-1");
+    mocks.retrieve.mockResolvedValue(
+      storedRun({
+        steps: [
+          { step: "select", summary: "Picked 12 of 22 entries", at: "" },
+          { step: "find_gaps", summary: "1 gap", at: "" },
+          { step: "ask", summary: "Got answers to 1 of 1 question", at: "" },
+        ],
+      }),
+    );
+    cleanup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "The connection dropped" });
+    const restoredGaps = within(within(rail()).getAllByRole("listitem")[1]!);
+    expect(restoredGaps.getByText("Find gaps, done")).toHaveClass("sr-only");
+    expect(restoredGaps.getByText("1 gap")).toBeInTheDocument();
+  });
+
+  it("names the posting by its first line until the run reports its title", async () => {
+    mocks.retrieve.mockReturnValue(new Promise(() => {})); // the run's detail hasn't come back yet
+    await startRun("\n   \n  Platform Engineer, Northgate Logistics  \nWe need Terraform.");
+    expect(within(rail()).getByText("Platform Engineer, Northgate Logistics")).toBeInTheDocument();
+    expect(within(rail()).getByRole("button", { name: "View the job posting" })).toBeInTheDocument();
+  });
+
+  it("cuts a long first line of the posting to fit the rail", async () => {
+    mocks.retrieve.mockReturnValue(new Promise(() => {}));
+    await startRun(`${"Senior platform engineer ".repeat(6)}\nMore.`);
+    const line = within(rail()).getByText(/^Senior platform engineer/);
+    expect(line.textContent!.length).toBeLessThanOrEqual(80);
+    expect(line.textContent).toMatch(/…$/);
+  });
+
+  it("doesn't read a step's state twice when its line already says it", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "step", step: "find_gaps", summary: "1 gap" }));
+    act(() => emit({ type: "questions", questions: [GAP] }));
+    const [picked, , answers, write] = within(rail()).getAllByRole("listitem");
+    // The line says "Waiting for you": no hidden ", waiting for you" before it, and the label is read as is.
+    expect(within(answers!).getByText("Waiting for you")).toBeInTheDocument();
+    expect(within(answers!).getByText("Your answers")).not.toHaveClass("sr-only");
+    expect(within(answers!).queryByText(/, waiting for you/)).not.toBeInTheDocument();
+    expect(answers!.querySelector(".sr-only")).toBeNull();
+    // A line that doesn't say the state gets it as one hidden phrase, no space before the comma.
+    expect(within(picked!).getByText("Pick experience, done")).toHaveClass("sr-only");
+    expect(within(write!).getByText("Write, not started")).toHaveClass("sr-only");
+  });
+
+  it("says nothing about where the result was saved until the saved resume has loaded", async () => {
+    mocks.savedLoading = true;
+    await startRun();
+    act(() => emit({ type: "result", result: RESULT, resultResumeId: "res-2" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Your tailored resume" })).toBeInTheDocument();
+    expect(screen.queryByText("Saved as a new resume.")).not.toBeInTheDocument();
+    expect(screen.queryByText("The tailored resume was deleted.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open tailored resume" })).not.toBeInTheDocument();
   });
 });

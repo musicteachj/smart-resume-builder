@@ -95,7 +95,7 @@ const ENTRIES: BankEntry[] = [
 
 const bankFull = {
   isAxiosError: true,
-  response: { status: 400, data: { code: "bank_full", detail: "Your bank is full (200 entries). Delete one first." } },
+  response: { status: 400, data: { code: "bank_full", detail: "Your bank is full (200 entries). Delete some to add more." } },
 };
 
 function renderPage() {
@@ -160,6 +160,114 @@ describe("BankPage", () => {
     // A skill from an answer says so in its accessible name.
     expect(screen.getByRole("button", { name: "Terraform (from your answer)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Python" })).toBeInTheDocument();
+  });
+
+  it("does not repeat a fact's provenance when it matches its parent's, and shows it when it differs", () => {
+    const same = { source: "resume" as const, source_note: COPIED };
+    mocks.list = {
+      data: [
+        ENTRIES[0],
+        { ...ENTRIES[5], id: "fact-same", title: "Same source", detail: "Same source fact.", ...same },
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    const { unmount } = renderPage();
+    // The role's line shows once; the identical fact's does not repeat it.
+    expect(within(card("Senior Software Engineer")).getAllByText(`${COPIED} on Dec 6`)).toHaveLength(1);
+    unmount();
+
+    mocks.list = { data: [ENTRIES[0], ENTRIES[5]], isLoading: false, isError: false };
+    renderPage();
+    const role = card("Senior Software Engineer");
+    expect(within(role).getByText(`${COPIED} on Dec 6`)).toBeInTheDocument();
+    expect(within(role).getByText('Your answer, Dec 6, while tailoring for "Platform Engineer"')).toBeInTheDocument();
+  });
+
+  it("shows a fact's line when it has the same source as its parent but a different date", () => {
+    const same = { source: "resume" as const, source_note: COPIED };
+    mocks.list = {
+      data: [
+        ENTRIES[0],
+        { ...ENTRIES[5], id: "fact-later", title: "Later", detail: "Added later.", ...same, created_at: "2026-12-09T12:00:00Z" },
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    expect(within(card("Senior Software Engineer")).getAllByText(new RegExp(`^${COPIED} on `))).toHaveLength(2);
+  });
+
+  it("says the bank is full at 200 entries and disables Add entry", () => {
+    mocks.list = {
+      data: Array.from({ length: 200 }, (_, i) => ({ ...base, id: `s${i}`, kind: "skill" as const, title: `Skill ${i}` })),
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    const note = screen.getByText("Your bank is full (200 entries). Delete some to add more.");
+    const add = screen.getByRole("button", { name: "Add entry" });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveAccessibleDescription("Your bank is full (200 entries). Delete some to add more.");
+    expect(note).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start fresh from a resume" })).toBeEnabled();
+  });
+
+  it("keeps a full bank's Add entry focusable and inert on click", async () => {
+    mocks.list = {
+      data: Array.from({ length: 200 }, (_, i) => ({ ...base, id: `s${i}`, kind: "skill" as const, title: `Skill ${i}` })),
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    const add = screen.getByRole("button", { name: "Add entry" });
+    add.focus();
+    expect(add).toHaveFocus();
+    await userEvent.click(add);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows no full note below 200 entries", () => {
+    renderPage();
+    expect(screen.queryByText(/Your bank is full/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add entry" })).toBeEnabled();
+  });
+
+  it("asks for the true count when a new entry is refused as full", async () => {
+    mocks.create.mockRejectedValue(bankFull);
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add entry" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add entry" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "skill");
+    await userEvent.type(within(dialog).getByLabelText("Skill"), "Go");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await within(dialog).findByRole("alert");
+    // The page doesn't guess from the refusal: it refetches, and says "full" only once the list reaches the cap.
+    refreshedList();
+    expect(await within(dialog).findByText("Your bank is full (200 entries). Delete some to add more.")).toBeInTheDocument();
+  });
+
+  it("refetches on a bank_full refusal, so a stale count can't leave Add entry off after room opens", async () => {
+    mocks.create.mockRejectedValue(bankFull);
+    const skill = (i: number) => ({ ...base, id: `s${i}`, kind: "skill" as const, title: `Skill ${i}` });
+    const at = (n: number) => ({ data: Array.from({ length: n }, (_, i) => skill(i)), isLoading: false, isError: false });
+    mocks.list = at(180); // this tab's cache is behind: another tab filled the bank
+    const { rerenderPage } = renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add entry" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add entry" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "skill");
+    await userEvent.type(within(dialog).getByLabelText("Skill"), "Go");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await within(dialog).findByRole("alert");
+    refreshedList(); // the refusal asked for the true count
+    mocks.list = at(200);
+    rerenderPage();
+    expect(screen.getByRole("button", { name: "Add entry", hidden: true })).toHaveAttribute("aria-disabled", "true");
+    // A delete (anywhere) brings it to 199: Add entry is on again and no one says the bank is full.
+    mocks.list = at(199);
+    rerenderPage();
+    expect(screen.getByRole("button", { name: "Add entry", hidden: true })).toBeEnabled();
+    expect(document.getElementById("bank-full-note")).toBeNull();
   });
 
   it("filters by kind with pressed toggle buttons", async () => {
@@ -338,7 +446,7 @@ describe("BankPage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: "skill", title: "Go" }) });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Your bank is full (200 entries). Delete one first.",
+      "Your bank is full (200 entries). Delete some to add more.",
     );
   });
 

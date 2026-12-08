@@ -1,4 +1,4 @@
-import { FileText, Gauge, Mail, Sparkles, Target } from "lucide-react";
+import { Bot, FileText, Gauge, Mail, Target } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -51,7 +51,7 @@ export function AiMenu() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="secondary" size="sm" className="gap-1.5">
-            <Sparkles className="h-4 w-4" /> AI
+            <Bot className="h-4 w-4" /> AI
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>

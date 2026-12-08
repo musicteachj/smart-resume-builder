@@ -25,11 +25,13 @@ export function stepLabel(step: string): string | null {
   return STEPS.find((s) => s.key === step)?.label ?? null;
 }
 
-/** Where the run is, as the rail needs it: before a run, streaming, waiting on answers, finished, or stopped
- * (a dropped stream, a failed run, or a refusal after the run began). */
-export type RailPhase = "idle" | "running" | "paused" | "done" | "stopped";
+/** Where the run is, as the rail needs it: before a run, streaming, waiting on answers, finished, stopped (a dropped
+ * stream, a failed run, or an error after the run began), or held (a refusal paused it between steps, so no step was
+ * cut off). */
+export type RailPhase = "idle" | "running" | "paused" | "done" | "stopped" | "held";
 
-export type ItemState = "waiting" | "running" | "paused" | "done" | "skipped" | "interrupted";
+/** `paused` waits on the visitor's answers; `held` is a step a refusal kept from starting (the run picks it up). */
+export type ItemState = "waiting" | "running" | "paused" | "held" | "done" | "skipped" | "interrupted";
 
 export interface RailItem {
   key: StepKey;
@@ -46,41 +48,24 @@ export interface RailInput {
   phase: RailPhase;
   /** The questions of the latest pause, kept while the answers are being sent (until the `ask` step arrives). */
   questions: TailorQuestion[];
-  /** The questions asked right after Find gaps, if known: they replace its summary with counts by kind. */
-  gapQuestions: TailorQuestion[];
 }
 
 export interface Rail {
   items: RailItem[];
-  /** The index of the step running, waiting, or interrupted; null before a run, once it is done, and when a stopped
-   * run's next step can't be known. */
+  /** The index of the step running, waiting, held, or interrupted; null before a run, once it is done, and when a
+   * stopped or held run's next step can't be known. */
   current: number | null;
-  /** The newest finished step ("Find gaps", "finding gaps"), for "It dropped after finding gaps." */
-  lastDone: { label: string; gerund: string } | null;
-  /** The newest finished step's line, for the compact (tablet) header. */
-  latest: string;
+  /** The newest finished step ("Find gaps", "finding gaps") with its line, for "It dropped after finding gaps." */
+  lastDone: { label: string; gerund: string; summary: string } | null;
+  /** The compact (tablet) header: a step's name always comes with that step's own line, never another step's. */
+  progress: { headline: string; detail: string };
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
 /** "Two questions before writing": the pause's heading, and what the live region says when it comes. */
 export function questionsHeading(n: number): string {
   return `${WORDS[n] ?? n} ${n === 1 ? "question" : "questions"} before writing`;
-}
-
-/** "1 gap, 2 missing numbers", from the questions' kinds. */
-function questionCounts(questions: TailorQuestion[]): string {
-  const count = (kind: TailorQuestion["kind"]) => questions.filter((q) => q.kind === kind).length;
-  return [
-    [count("gap"), "gap", "gaps"],
-    [count("number"), "missing number", "missing numbers"],
-    [count("conflict"), "conflict", "conflicts"],
-  ]
-    .filter(([n]) => (n as number) > 0)
-    .map(([n, one, many]) => plural(n as number, one as string, many as string))
-    .join(", ");
 }
 
 /** The step expected after the last one, or "finishing" when it can't be known (after a score: another rewrite, or
@@ -106,7 +91,7 @@ function nextStep(last: string | undefined, answering: boolean): StepKey | "fini
 }
 
 /** What the steps rail shows for a run: pure, so the page and its tests agree. */
-export function railState({ steps, phase, questions, gapQuestions }: RailInput): Rail {
+export function railState({ steps, phase, questions }: RailInput): Rail {
   const latestOf = new Map<string, string>();
   const counts = new Map<string, number>();
   for (const s of steps) {
@@ -119,7 +104,7 @@ export function railState({ steps, phase, questions, gapQuestions }: RailInput):
   let finishing = false;
   if (phase === "paused") {
     currentKey = "ask";
-  } else if (phase === "running" || phase === "stopped") {
+  } else if (phase === "running" || phase === "stopped" || phase === "held") {
     const next = nextStep(last, questions.length > 0);
     // A live stream would have sent the questions right after Find gaps or Fact-check, so it is writing or scoring;
     // a stopped run may have been about to ask, and after a score anything may follow: don't guess.
@@ -135,8 +120,9 @@ export function railState({ steps, phase, questions, gapQuestions }: RailInput):
     ["rewrite", "fact_check", "score", "finish"].some((k) => counts.has(k)) ||
     (currentKey === "rewrite" && phase === "running");
 
+  // The one source of a finished step's line, so a live run and the same run read back after a reload say the same:
+  // the server's summary, or a count of drafts once there are several.
   const finished = (key: StepKey): string => {
-    if (key === "find_gaps" && gapQuestions.length > 0) return questionCounts(gapQuestions);
     if (key === "rewrite" && (counts.get("rewrite") ?? 0) > 1) return `${counts.get("rewrite")} drafts`;
     return latestOf.get(key) ?? "";
   };
@@ -146,6 +132,7 @@ export function railState({ steps, phase, questions, gapQuestions }: RailInput):
     if (key === currentKey) {
       if (phase === "paused") return { ...item, state: "paused", summary: "Waiting for you" };
       if (phase === "stopped") return { ...item, state: "interrupted", summary: "Interrupted" };
+      if (phase === "held") return { ...item, state: "held", summary: "Paused" };
       return { ...item, state: "running", summary: finishing ? "Finishing up" : running };
     }
     if (latestOf.has(key)) return { ...item, state: "done", summary: finished(key) };
@@ -155,7 +142,18 @@ export function railState({ steps, phase, questions, gapQuestions }: RailInput):
 
   const current = currentKey === null ? null : STEPS.findIndex((s) => s.key === currentKey);
   const lastItem = items.find((i) => i.key === last);
-  const latest = lastItem && lastItem.state === "done" ? lastItem.summary : (steps.at(-1)?.summary ?? "");
-  const lastDone = lastItem ? { label: lastItem.label, gerund: lastItem.gerund } : null;
-  return { items, current, latest, lastDone };
+  const lastDone = lastItem
+    ? { label: lastItem.label, gerund: lastItem.gerund, summary: finished(lastItem.key) }
+    : null;
+
+  let progress = { headline: "", detail: "" };
+  if (current !== null) {
+    const item = items[current]!;
+    progress = { headline: `Step ${current + 1} of ${STEP_COUNT}: ${item.label}`, detail: item.summary };
+  } else if (phase === "done") {
+    progress = { headline: "All steps done", detail: steps.at(-1)?.summary ?? "" };
+  } else if (lastDone) {
+    progress = { headline: `${phase === "held" ? "Paused" : "Stopped"} after ${lastDone.label}`, detail: lastDone.summary };
+  }
+  return { items, current, lastDone, progress };
 }

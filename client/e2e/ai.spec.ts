@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { GENERATED_SUMMARY, TAILORABLE_CONTENT, tailorMock } from "./support/aiMocks";
 import { createResumeViaApi, expect, expectAccessible, test } from "./support/fixtures";
 
-/** The live preview is the résumé document (light in both themes); see editor.spec.ts. */
+/** The live preview is the resume document (light in both themes); see editor.spec.ts. */
 const PREVIEW = '[aria-label="Resume preview"]';
 const JD = "Platform engineer: Kubernetes, GraphQL, observability, and on-call ownership of payments.";
 

@@ -64,7 +64,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Enter");
     // Submitting empty puts focus on the first invalid field.
     await expect(page.getByLabel("Email")).toBeFocused();
-    await expect(page.getByText("Email is required")).toBeVisible();
+    await expect(page.getByText("Enter your email.")).toBeVisible();
   });
 
   test("dashboard: stops are visible; dialogs trap focus and return it", async ({ page, user, browserName }) => {

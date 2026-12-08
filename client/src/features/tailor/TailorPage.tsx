@@ -10,6 +10,7 @@ import type { BankEntry } from "@/api/generated/model";
 import { useGetResume } from "@/api/generated/resumes/resumes";
 import { MAIN_CONTENT_ID } from "@/components/layout/SkipLink";
 import { Button } from "@/components/ui/Button";
+import { FileControl } from "@/components/ui/FileControl";
 import { Label } from "@/components/ui/Label";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
@@ -53,10 +54,20 @@ const RETRYABLE = new Set([
 /** Continue is offered for these, plus any server error (`http_5xx`, from a non-JSON 5xx). */
 const retryable = (code: string) => RETRYABLE.has(code) || /^http_5\d\d$/.test(code);
 
+/** Refusals that pause a run for good as far as this visitor goes (their demo AI share is used, or live AI is off):
+ * Continue would only be refused again, so the way out is the primary action. The others (today's budget, a busy
+ * demo) pass, so Continue stays. */
+const NO_CONTINUE = new Set(["ai_visitor_used", "ai_off"]);
+
 const ALERT = "rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive";
 const HEADING = "font-display text-2xl font-semibold text-foreground focus:outline-none";
 
-function railPhase(phase: RunPhase, error: RunError | null, runId: string | null): RailPhase {
+function railPhase(
+  phase: RunPhase,
+  error: RunError | null,
+  runId: string | null,
+  interruption: "dropped" | "failed" | "paused" | null,
+): RailPhase {
   switch (phase) {
     case "running":
     case "paused":
@@ -65,7 +76,8 @@ function railPhase(phase: RunPhase, error: RunError | null, runId: string | null
     case "waiting":
       return "running"; // a step is still running on the server
     case "interrupted":
-      return "stopped";
+      // A refusal paused it between steps: nothing was cut off, so the next step is held, not interrupted.
+      return interruption === "paused" ? "held" : "stopped";
     case "error":
       return runId && error?.code !== "load_failed" ? "stopped" : "idle";
     default:
@@ -139,10 +151,12 @@ export function TailorPage() {
     );
   }
 
-  const phase = railPhase(run.phase, run.error, run.runId);
+  const phase = railPhase(run.phase, run.error, run.runId, run.interruption);
   // The resume the run saved may have been deleted since: the run's link is cleared, or reading it answers 404.
   const savedExists = run.resultResumeId !== null && (saved.error as AxiosError | null)?.response?.status !== 404;
-  const rail = railState({ steps: run.steps, phase, questions: run.questions, gapQuestions: run.gapQuestions });
+  // While it is being read, say nothing about it yet: the read may find it deleted.
+  const savedLoading = run.resultResumeId !== null && saved.isLoading;
+  const rail = railState({ steps: run.steps, phase, questions: run.questions });
   const editorPath = `/resumes/${resumeId}`;
 
   let view: ReactNode;
@@ -213,6 +227,7 @@ export function TailorPage() {
           result={run.result}
           savedResume={run.resultResumeId ? saved.data : undefined}
           saved={savedExists}
+          savedLoading={savedLoading}
           entries={entries}
           headingRef={headingRef}
           actions={
@@ -236,6 +251,8 @@ export function TailorPage() {
       // step is (the run may have been about to ask, or to write).
       const step = rail.current !== null ? `while ${rail.items[rail.current]!.gerund}` : `after ${rail.lastDone?.gerund ?? "finishing"}`;
       const { interruption } = run;
+      // Paused by a refusal this visitor can't wait out: no Continue, and the editor is the way on.
+      const noContinue = interruption === "paused" && !!run.error && NO_CONTINUE.has(run.error.code);
       view = (
         <div className="space-y-4">
           <h1 ref={headingRef} tabIndex={-1} className={HEADING}>
@@ -252,31 +269,44 @@ export function TailorPage() {
                     {errorText(run.error)}
                   </p>
                 )}
+                {noContinue ? (
+                  <p>This run stopped before it finished. Answers you already gave are saved in your experience bank.</p>
+                ) : (
+                  <p>
+                    This run stopped before it finished. Continue picks up where it left off; it doesn't use another AI
+                    credit.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {run.error && (
+                  <p role="alert" className="font-semibold">
+                    {errorText(run.error)}
+                  </p>
+                )}
                 <p>
-                  This run stopped before it finished. Continue picks up where it left off; it doesn't use another AI
+                  <strong className="font-semibold">
+                    {interruption === "failed" ? `It stopped ${step}.` : `It dropped ${step}.`}
+                  </strong>{" "}
+                  Your answers and the finished steps are saved. Picking up where it stopped doesn't use another AI
                   credit.
                 </p>
               </div>
-            ) : (
-              <p>
-                <strong className="font-semibold">
-                  {interruption === "failed" ? `It stopped ${step}.` : `It dropped ${step}.`}
-                </strong>{" "}
-                Your answers and the finished steps are saved. Picking up where it stopped doesn't use another AI
-                credit.
-              </p>
             )}
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             {startOverButton}
             {interruption === "paused" && (
-              <Button asChild variant="secondary">
+              <Button asChild variant={noContinue ? "primary" : "secondary"}>
                 <Link to={editorPath}>Back to the editor</Link>
               </Button>
             )}
-            <Button onClick={run.continueRun}>
-              <RefreshCw className="h-4 w-4" aria-hidden /> Continue
-            </Button>
+            {!noContinue && (
+              <Button onClick={run.continueRun}>
+                <RefreshCw className="h-4 w-4" aria-hidden /> Continue
+              </Button>
+            )}
           </div>
         </div>
       );
@@ -323,10 +353,14 @@ export function TailorPage() {
             <ArrowLeft className="h-4 w-4" aria-hidden />
           </Link>
           <p className="min-w-0 truncate text-sm">
-            <span className="font-semibold text-foreground">Tailor to job description</span>
-            <span className="hidden text-muted-foreground lg:inline">
-              <span aria-hidden> · </span>
-              <span>{resume.data.title}</span>
+            {/* Read as one phrase with a pause; the visible line's "·" is decoration. */}
+            <span className="sr-only">Tailor to job description, {resume.data.title}</span>
+            <span aria-hidden>
+              <span className="font-semibold text-foreground">Tailor to job description</span>
+              <span className="hidden text-muted-foreground lg:inline">
+                <span> · </span>
+                <span>{resume.data.title}</span>
+              </span>
             </span>
           </p>
         </div>
@@ -336,7 +370,7 @@ export function TailorPage() {
               <List className="h-4 w-4" aria-hidden /> Experience bank
             </Link>
           </Button>
-          {done && savedExists && (
+          {done && savedExists && !savedLoading && (
             <Button asChild size="sm">
               <Link to={`/resumes/${run.resultResumeId}`}>
                 <FileText className="h-4 w-4" aria-hidden /> Open tailored resume
@@ -369,8 +403,8 @@ export function TailorPage() {
         </aside>
 
         <div className="min-w-0">
-          {phase !== "idle" && <CompactProgress rail={rail} done={phase === "done"} />}
-          <div className="mx-auto max-w-3xl px-6 py-8 lg:mx-0 lg:px-10">
+          {phase !== "idle" && <CompactProgress rail={rail} />}
+          <div className="mx-auto max-w-3xl px-6 py-8 lg:px-10">
             {run.startOverError && (
               <p role="alert" className={`${ALERT} mb-4`}>
                 {run.startOverError}
@@ -405,7 +439,6 @@ interface StartViewProps {
 
 function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, error, headingRef, onStart }: StartViewProps) {
   const fieldId = useId();
-  const fileHintId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const {
     register,
@@ -428,13 +461,17 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
   useEffect(() => {
     if (getValues("posting") !== posting) reset({ posting });
   }, [posting, getValues, reset]);
-  const { ref: postingRef, ...postingField } = register("posting", {
-    onChange: (e: { target: { value: string } }) => onPostingChange(e.target.value),
-  });
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
   // The file the posting was read from, shown in the upload control in place of "PDF or DOCX".
   const [fileName, setFileName] = useState("");
+  const { ref: postingRef, ...postingField } = register("posting", {
+    // Typing or pasting only: setValue (a file's text) doesn't fire this, so the name stays for an upload.
+    onChange: (e: { target: { value: string } }) => {
+      setFileName("");
+      onPostingChange(e.target.value);
+    },
+  });
   const [freshOpen, setFreshOpen] = useState(false);
   const notice = useRef<HTMLDivElement>(null);
   const freshClosed = useRef(false);
@@ -524,28 +561,12 @@ function StartView({ resumeId, entries, bankLoaded, posting, onPostingChange, er
 
       <form noValidate onSubmit={start} className="space-y-4">
         <div>
-          {/* One control around a real, visually hidden file input: the input keeps its keyboard and screen-reader
-              behavior (and its name), and the control shows its focus ring. */}
-          <label className="inline-flex h-9 max-w-full cursor-pointer items-center gap-3 rounded-md border border-input-border bg-surface px-3 text-sm hover:bg-surface-variant has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
-            <input
-              type="file"
-              accept=".pdf,.docx"
-              aria-label="Upload a PDF or DOCX of the posting"
-              aria-describedby={fileHintId}
-              onChange={(e) => void readFile(e.target.files?.[0])}
-              className="sr-only"
-            />
-            <span className="shrink-0 font-semibold text-foreground">Choose file</span>
-            <span id={fileHintId} className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground">
-              {reading ? (
-                <>
-                  <Spinner /> Reading file…
-                </>
-              ) : (
-                <span className="truncate">{fileName || "PDF or DOCX"}</span>
-              )}
-            </span>
-          </label>
+          <FileControl
+            ariaLabel="Upload a PDF or DOCX of the posting"
+            onFile={(f) => void readFile(f)}
+            fileName={fileName}
+            reading={reading}
+          />
           {fileError && (
             <p role="alert" className="mt-1.5 text-sm text-destructive">
               {fileError}

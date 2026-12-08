@@ -1,5 +1,5 @@
 /**
- * The reorderable content sections of a résumé (the header is always pinned at the top).
+ * The reorderable content sections of a resume (the header is always pinned at the top).
  * The server only accepts these keys in `section_order`: keep in sync with SECTION_KEYS
  * in server/apps/resumes/serializers.py.
  */
@@ -7,7 +7,7 @@ export const SECTION_KEYS = ["summary", "experience", "education", "skills", "pr
 
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
-/** The canonical order used when a résumé has no custom order saved. */
+/** The canonical order used when a resume has no custom order saved. */
 export const DEFAULT_SECTION_ORDER: SectionKey[] = [...SECTION_KEYS];
 
 /**

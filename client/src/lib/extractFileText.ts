@@ -1,5 +1,5 @@
 const MIN_CHARS = 30;
-// Real résumés are well under 10 MB; anything bigger would just hang the tab
+// Real resumes are well under 10 MB; anything bigger would just hang the tab
 // in pdf.js/mammoth before the (server-side, 20k-char) text cap ever applies.
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -37,7 +37,7 @@ async function extractDocx(file: File): Promise<string> {
 /**
  * Extract plain text from a PDF or DOCX file in the browser. PDF via pdf.js, DOCX via
  * mammoth (both lazy-loaded). The file never leaves the client; only the returned text
- * is sent on. Generic over document kind — used for both résumé import and JD tailoring.
+ * is sent on. Generic over document kind, used for both resume import and JD tailoring.
  */
 export async function extractFileText(file: File): Promise<string> {
   if (file.size > MAX_BYTES) {

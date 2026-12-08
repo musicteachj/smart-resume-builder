@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertTriangle, Hash, HelpCircle, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Check, Hash, HelpCircle, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useMemo, type ReactNode, type Ref } from "react";
 import { useForm, useWatch, type FieldErrors } from "react-hook-form";
 
@@ -144,7 +144,9 @@ export function QuestionForm({ runId, questions, entries, headingRef, onSubmit, 
         const id = base(q);
         const from = sourceLine(q, byId);
         const describedBy = [from && `${id}-from`, problem.choice && `${id}-choice`].filter(Boolean).join(" ");
-        const textMessage = problem.text ? `${id}-text-error` : q.suggested_answer ? `${id}-hint` : undefined;
+        // The demo's sample answer is labeled only while it is still the answer: once edited or cleared, it's theirs.
+        const sample = !!q.suggested_answer && draft.text === q.suggested_answer;
+        const textMessage = problem.text ? `${id}-text-error` : sample ? `${id}-hint` : undefined;
         // One registration for both radios (RHF keeps a field's last options, so per-radio handlers would collide).
         // No blur check: focus passing through the group (or arrowing within it) isn't a choice left unmade, so
         // "Choose one." waits for submit, and a choice made after that clears it.
@@ -184,11 +186,18 @@ export function QuestionForm({ runId, questions, entries, headingRef, onSubmit, 
                     <label
                       key={value}
                       className={cn(
-                        "inline-flex h-9 cursor-pointer items-center rounded-md border bg-surface px-3 text-sm text-foreground hover:bg-surface-variant",
+                        "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm text-foreground",
                         "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
-                        checked ? "border-accent outline outline-1 outline-accent" : "border-input-border",
+                        // Chosen: the accent ring plus a neutral fill and a check, so color isn't the only cue. The check's slot
+                        // is kept in both states and the weight doesn't change, so choosing never shifts the chips.
+                        checked
+                          ? "border-accent bg-surface-variant outline outline-1 outline-accent"
+                          : "border-input-border bg-surface hover:bg-surface-variant",
                       )}
                     >
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
+                        {checked && <Check className="h-4 w-4 text-accent" />}
+                      </span>
                       <input
                         id={`${id}-${value}`}
                         type="radio"
@@ -215,7 +224,7 @@ export function QuestionForm({ runId, questions, entries, headingRef, onSubmit, 
                   <Label htmlFor={`${id}-text`} className="mb-0">
                     {kind.field}
                   </Label>
-                  {q.suggested_answer && (
+                  {sample && (
                     <span className="rounded-sm bg-surface-variant px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                       Sample answer
                     </span>
@@ -232,7 +241,7 @@ export function QuestionForm({ runId, questions, entries, headingRef, onSubmit, 
                   <p id={`${id}-text-error`} role="alert" className="mt-1.5 text-sm text-destructive">
                     {problem.text}
                   </p>
-                ) : q.suggested_answer ? (
+                ) : sample ? (
                   <p id={`${id}-hint`} className="mt-1.5 text-[13px] text-muted-foreground">
                     A sample answer for the demo. Edit it, or replace it with your own.
                   </p>

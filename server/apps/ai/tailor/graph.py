@@ -281,12 +281,22 @@ def select(state: TailorState) -> dict:
     }
 
 
+def _questions_summary(questions: list[dict]) -> str:
+    """What the find_gaps step found, by question kind in a fixed order: "1 gap, 2 missing numbers"."""
+    words = (("gap", "gap", "gaps"), ("number", "missing number", "missing numbers"), ("conflict", "conflict", "conflicts"))
+    parts = []
+    for kind, one, many in words:
+        n = sum(1 for q in questions if q.get("kind") == kind)
+        if n:
+            parts.append(_plural(n, one, many))
+    return ", ".join(parts) or "No gaps found"
+
+
 def find_gaps(state: TailorState) -> dict:
     entries = calls._bounded(state.get("entries") or [], selected_ids=state.get("selected_ids"),
                              keep_ids=_answer_ids(state))
     questions = calls.find_gaps(entries, state["posting"], visitor_id=state.get("visitor_id"))["questions"]
-    summary = f"Found {_plural(len(questions), 'question')} to ask" if questions else "Found nothing to ask"
-    return {"questions": questions, "last_step": _step("find_gaps", summary)}
+    return {"questions": questions, "last_step": _step("find_gaps", _questions_summary(questions))}
 
 
 def ask(state: TailorState) -> dict:

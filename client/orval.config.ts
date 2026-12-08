@@ -2,8 +2,8 @@ import { defineConfig } from "orval";
 
 /**
  * Generates a typed axios + TanStack Query client from the Django OpenAPI schema.
- * Zod generation is intentionally OFF — we own form validation with hand-written
- * Zod schemas. Regenerate with `npm run gen:api`. The generated folder is never
+ * Zod generation is intentionally OFF (we own form validation with hand-written
+ * Zod schemas). Regenerate with `npm run gen:api`. The generated folder is never
  * hand-edited.
  */
 export default defineConfig({

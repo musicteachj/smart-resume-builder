@@ -57,7 +57,7 @@ test.describe("tablet", () => {
       await expect(button).toBeInViewport();
     }
     await expectNoHorizontalScroll(page);
-    // The preview (light-only résumé document) is scanned in editor.spec.ts.
+    // The preview (light-only resume document) is scanned in editor.spec.ts.
     await expectAccessible(page, { exclude: ['[aria-label="Resume preview"]'] });
 
     // The form and the preview both get room on a portrait tablet.

@@ -1,4 +1,4 @@
-import { Wand2 } from "lucide-react";
+import { Bot } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -13,7 +13,7 @@ export function UsagePill({ used, limit }: { used: number; limit: number }) {
       )}
       title={`${used} of ${limit} AI calls used today`}
     >
-      <Wand2 className="h-3.5 w-3.5" aria-hidden />
+      <Bot className="h-3.5 w-3.5" aria-hidden />
       {used} / {limit} today
     </span>
   );

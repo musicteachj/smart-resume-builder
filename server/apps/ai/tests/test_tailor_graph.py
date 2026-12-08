@@ -518,6 +518,34 @@ def test_select_summary_counts_entries(monkeypatch):
     assert first["select"]["last_step"] == {"step": "select", "summary": "Picked 2 of 6 entries"}
 
 
+@pytest.mark.parametrize("kinds, summary", [
+    ([], "No gaps found"),
+    (["gap"], "1 gap"),
+    (["gap", "gap"], "2 gaps"),
+    (["number"], "1 missing number"),
+    (["number", "gap"], "1 gap, 1 missing number"),
+    (["number", "number", "gap", "gap", "gap"], "3 gaps, 2 missing numbers"),
+    (["conflict", "number", "gap"], "1 gap, 1 missing number, 1 conflict"),
+    (["conflict", "conflict"], "2 conflicts"),
+])
+def test_find_gaps_summary_is_worded_by_question_kind(kinds, summary):
+    questions = [{"id": f"q{i}", "kind": k} for i, k in enumerate(kinds)]
+    assert graph._questions_summary(questions) == summary
+
+
+@pytest.mark.parametrize("questions, summary", [
+    ([], "No gaps found"),
+    ([{**_question("terraform")}], "1 gap"),
+])
+def test_find_gaps_step_carries_the_kind_summary(monkeypatch, questions, summary):
+    Calls(monkeypatch, questions=questions)
+    app, config = _graph(), _config()
+    steps = {}
+    for chunk in app.stream(graph.initial_state(POSTING, _bank(), visitor_id=VISITOR), config, stream_mode="updates"):
+        steps.update({k: v["last_step"] for k, v in chunk.items() if isinstance(v, dict) and "last_step" in v})
+    assert steps["find_gaps"] == {"step": "find_gaps", "summary": summary}
+
+
 # --- the stretch input bound -----------------------------------------------------------------------------------
 
 def test_input_bound_covers_the_bank_the_draft_room_and_the_posting():

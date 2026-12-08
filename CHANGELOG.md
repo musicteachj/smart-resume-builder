@@ -71,6 +71,32 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
   resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
 
+### Visual walkthrough fixes
+
+- Source popovers on the tailoring result are named "Source N" for screen readers. A peek puts nothing in the Tab
+  order and closes when focus leaves its marker, and a source marker never wraps onto a line by itself.
+- A tailoring run that stops at the visitor's budget or with AI turned off hides Continue (it could not succeed) and
+  makes "Back to the editor" the main action. A run paused by a refusal shows "Paused", not "Interrupted", and the
+  steps rail and the tablet progress bar read the same live and after a reload.
+- The chosen answer chip on a tailoring question is clearly marked, "Sample answer" shows only while the text is the
+  sample, the posting header shows the posting's first line until the job title arrives, and the working column is
+  centered on desktop. The "Find gaps" step reads "1 gap, 1 missing number", and the demo's sample posting is no
+  longer hard-wrapped.
+- The bank page says when the bank is full (200 entries) and disables "Add entry", and a fact no longer repeats its
+  parent entry's source line.
+- Modal and dialog backdrops now darken in dark mode, the file picker looks and works the same in the import
+  dialog, the cover letter editor, and the tailoring page, and the import paste box and cover letter fields have
+  visible labels.
+- The save indicator no longer grows the top bar (a refused save shows its full reason in a line under the top bar), the title field uses the free
+  width, the import preview is centered, and the template gallery fits the document font row at 1280 by 800.
+- The AI menu and usage pill use a bot icon and improve-bullet a pen, not a sparkle. Version history group labels
+  match the other eyebrow labels.
+- The interface says "resume" everywhere, including the privacy and terms pages. Auth and form errors are full
+  sentences ("Enter your email."), End date hints say what to leave blank, the cover letters dialog has a subtitle for
+  each view, and the editor sections have one-line descriptions.
+- The legal pages and the sign-in, register, and reset pages share the landing page's footer and gutter. The landing
+  page's feature grid shows three across at desktop width, and a failed "New resume" shows a tinted error.
+
 ### Removed
 
 - `/api/ai/tailor-jd`, the old single-call tailoring endpoint. The tailoring workflow replaces it; the service call

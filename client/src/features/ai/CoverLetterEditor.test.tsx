@@ -14,6 +14,9 @@ vi.mock("@/api/generated/cover-letters/cover-letters", () => ({
   usePatchCoverLetter: () => ({ mutateAsync: patch, isPending: false }),
 }));
 
+const extract = vi.fn();
+vi.mock("@/lib/extractFileText", () => ({ extractFileText: (f: File) => extract(f) }));
+
 import type { CoverLetter } from "@/api/generated/model";
 
 import { CoverLetterEditor } from "./CoverLetterEditor";
@@ -29,7 +32,7 @@ const saved: CoverLetter = {
 };
 
 function Harness({ letter = null, onBack = () => {} }: { letter?: CoverLetter | null; onBack?: () => void }) {
-  const form = useForm({ defaultValues: { title: "PM résumé", content: {} } });
+  const form = useForm({ defaultValues: { title: "PM resume", content: {} } });
   return (
     <QueryClientProvider client={new QueryClient()}>
       <FormProvider {...form}>
@@ -40,6 +43,37 @@ function Harness({ letter = null, onBack = () => {} }: { letter?: CoverLetter | 
 }
 
 describe("CoverLetterEditor", () => {
+  it("shows the reading status once while a file is read", async () => {
+    extract.mockReturnValue(new Promise(() => {}));
+    render(<Harness />);
+    const file = new File(["x"], "job.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Upload job description file"), { target: { files: [file] } });
+    expect(await screen.findAllByText(/Reading file/)).toHaveLength(1);
+  });
+
+  it("clears the previous file's name when a later file can't be read", async () => {
+    extract.mockResolvedValueOnce("We need a product manager.");
+    render(<Harness />);
+    const input = screen.getByLabelText("Upload job description file");
+    fireEvent.change(input, { target: { files: [new File(["x"], "first.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("first.pdf")).toBeInTheDocument();
+    extract.mockRejectedValueOnce(new Error("That file couldn't be read."));
+    fireEvent.change(input, { target: { files: [new File(["x"], "second.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("That file couldn't be read.")).toBeInTheDocument();
+    expect(screen.queryByText("first.pdf")).not.toBeInTheDocument();
+  });
+
+  it("clears the file's name when the user edits the job description text", async () => {
+    extract.mockResolvedValueOnce("We need a product manager.");
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText("Upload job description file"), {
+      target: { files: [new File(["x"], "first.pdf", { type: "application/pdf" })] },
+    });
+    expect(await screen.findByText("first.pdf")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Job description"), { target: { value: "Something else entirely." } });
+    expect(screen.queryByText("first.pdf")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     generate.mockReset();
     create.mockReset();
@@ -60,7 +94,7 @@ describe("CoverLetterEditor", () => {
     await waitFor(() => expect(create).toHaveBeenCalledOnce());
     expect(create.mock.calls[0][0].data).toMatchObject({
       resume: "r1",
-      title: "PM résumé cover letter",
+      title: "PM resume cover letter",
       body: "Dear team…",
     });
   });

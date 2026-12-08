@@ -73,7 +73,10 @@ describe("DashboardPage", () => {
     createMutate.mockRejectedValue(limitError);
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: /new resume/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(LIMIT);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(LIMIT);
+    // The same tinted box the login error uses, not bare red text.
+    expect(alert).toHaveClass("bg-destructive/10");
   });
 
   it("falls back to a generic message when the error has no detail", async () => {

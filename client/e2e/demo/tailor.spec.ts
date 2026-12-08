@@ -72,7 +72,15 @@ test.describe("tailoring page (mocked AI)", () => {
     const gap = card(page, GAP);
     await expect(gap.getByText("Sample answer", { exact: true })).toBeVisible();
     await expect(gap.getByRole("textbox", { name: "Where and how" })).toHaveValue(SAMPLE_ANSWER);
-    await card(page, NUMBER).locator("label", { hasText: "I don't know it" }).click();
+    // Choosing marks the chip (tint and check) without moving or resizing either chip.
+    const chips = [
+      card(page, NUMBER).locator("label", { hasText: "I know the number" }),
+      card(page, NUMBER).locator("label", { hasText: "I don't know it" }),
+    ];
+    const before = await Promise.all(chips.map((c) => c.boundingBox()));
+    await chips[1]!.click();
+    const after = await Promise.all(chips.map((c) => c.boundingBox()));
+    expect(after).toEqual(before);
     await expectAccessible(page);
 
     const mock = tailorMock(page);

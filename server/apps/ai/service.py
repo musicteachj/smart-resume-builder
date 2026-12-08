@@ -668,7 +668,7 @@ def ats_health_check(content: dict, *, visitor_id: int | None = None) -> dict:
 # --- import / parse ---------------------------------------------------------
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")  # YYYY-MM — must match the resume serializer
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")  # YYYY-MM: must match the resume serializer
 _YM_RE = re.compile(r"^(\d{4})-(\d{1,2})$")
 
 

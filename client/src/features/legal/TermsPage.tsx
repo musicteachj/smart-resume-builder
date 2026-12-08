@@ -23,7 +23,7 @@ export function TermsPage() {
           ResumeIQ is a personal portfolio project, not a commercial service. It&apos;s free to use
           and is provided &quot;as is&quot; and &quot;as available,&quot; without warranties of any
           kind. We can&apos;t promise it will always be available or error-free. Keep your own copy
-          of anything you want to keep, for example by exporting your résumé as a PDF or Word file.
+          of anything you want to keep, for example by exporting your resume as a PDF or Word file.
         </p>
       </LegalSection>
 
@@ -36,7 +36,7 @@ export function TermsPage() {
 
       <LegalSection title="Your content">
         <p>
-          Please don&apos;t upload real résumés, or anyone&apos;s personal data. Use the sample or
+          Please don&apos;t upload real resumes, or anyone&apos;s personal data. Use the sample or
           made-up details. You own what you write. You give us permission to store it and process
           it only as needed to run the demo, including sending it to our AI provider when you use
           an AI feature. You are responsible for what you enter, and for having the right to use
@@ -46,7 +46,7 @@ export function TermsPage() {
 
       <LegalSection title="AI output can be wrong">
         <p>
-          AI suggestions, summaries, cover letters, scores, and imported résumés are generated
+          AI suggestions, summaries, cover letters, scores, and imported resumes are generated
           automatically and can be inaccurate, incomplete, or invented. Review and edit everything
           before you send it to anyone. A match or ATS score is an estimate, not a guarantee of how
           any employer or hiring system will rate you.

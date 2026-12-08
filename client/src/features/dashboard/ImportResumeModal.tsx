@@ -1,11 +1,13 @@
 import { Info } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useParseResume } from "@/api/generated/ai/ai";
 import type { ResumeContent } from "@/api/generated/model";
 import { useCreateResume } from "@/api/generated/resumes/resumes";
 import { Button } from "@/components/ui/Button";
+import { FileControl } from "@/components/ui/FileControl";
+import { Label } from "@/components/ui/Label";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
@@ -20,8 +22,8 @@ import { useAuthStore } from "@/stores/auth";
 type Step = "input" | "parsing" | "review";
 
 const DISCARD_COPY = {
-  title: "Discard imported résumé?",
-  description: "You'll lose the parsed résumé and need to import it again. AI credits already used aren't refunded.",
+  title: "Discard imported resume?",
+  description: "You'll lose the parsed resume and need to import it again. AI credits already used aren't refunded.",
 };
 
 export function ImportResumeModal({
@@ -34,6 +36,7 @@ export function ImportResumeModal({
   const navigate = useNavigate();
   const parse = useParseResume();
   const create = useCreateResume();
+  const pasteId = useId();
   const [step, setStep] = useState<Step>("input");
   const [file, setFile] = useState<File | null>(null);
   const [pasted, setPasted] = useState("");
@@ -60,7 +63,7 @@ export function ImportResumeModal({
     let text: string;
     try {
       text = file ? await extractFileText(file) : pasted.trim();
-      if (text.length < 30) throw new Error("Add a file or paste your résumé text first.");
+      if (text.length < 30) throw new Error("Add a file or paste your resume text first.");
     } catch (err) {
       // File problems (unsupported type, too large, no text) carry a user-facing message.
       // aiErrorMessage only understands API errors, so it would replace them with a generic one.
@@ -91,7 +94,7 @@ export function ImportResumeModal({
       });
       navigate(`/resumes/${created.id}`);
     } catch (err) {
-      // A guest at the résumé or storage cap gets the server's reason; anything else a retry hint.
+      // A guest at the resume or storage cap gets the server's reason; anything else a retry hint.
       setError(fieldErrors(err).detail ?? "We couldn't create the resume. Please try again.");
     }
   };
@@ -111,7 +114,8 @@ export function ImportResumeModal({
       {step === "review" && parsedContent ? (
         <div className="space-y-4">
           <div className="max-h-[50vh] overflow-auto rounded-md border border-border bg-white">
-            <div className="pointer-events-none origin-top-left" style={{ width: 816, transform: "scale(0.62)" }}>
+            {/* 816px = 8.5in Letter at 96dpi. `zoom` (unlike transform) shrinks the layout box, so nothing scrolls sideways. */}
+            <div className="pointer-events-none mx-auto" style={{ width: 816, zoom: 0.62 }}>
               <ResumeDocument content={parsedContent} template="classic" />
             </div>
           </div>
@@ -140,21 +144,18 @@ export function ImportResumeModal({
               Please don't upload a real resume.
             </p>
           )}
-          <input
-            type="file"
-            accept=".pdf,.docx"
-            aria-label="Upload résumé file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-muted-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:text-foreground hover:file:bg-surface-variant"
-          />
+          <FileControl ariaLabel="Upload resume file" onFile={(f) => setFile(f ?? null)} fileName={file?.name} />
           <div className="text-center text-xs text-muted-foreground">or</div>
-          <Textarea
-            aria-label="Paste resume text"
-            placeholder="Paste your resume text here…"
-            rows={6}
-            value={pasted}
-            onChange={(e) => setPasted(e.target.value)}
-          />
+          <div>
+            <Label htmlFor={pasteId}>Paste resume text</Label>
+            <Textarea
+              id={pasteId}
+              placeholder="Paste your resume text here…"
+              rows={6}
+              value={pasted}
+              onChange={(e) => setPasted(e.target.value)}
+            />
+          </div>
           {error && (
             <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
               {error}
@@ -171,7 +172,7 @@ export function ImportResumeModal({
               disabled={step === "parsing" || (!file && pasted.trim().length < 30)}
               onClick={runParse}
             >
-              Parse résumé
+              Parse resume
             </Button>
           </div>
         </div>

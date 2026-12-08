@@ -108,7 +108,7 @@ test.describe("dashboard", () => {
     await page.waitForTimeout(300); // give a stray navigation time to happen
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    // With the menu closed, the same click opens the résumé.
+    // With the menu closed, the same click opens the resume.
     await card.click({ position: { x: 30, y: 110 } });
     await expect(page).toHaveURL(/\/resumes\/[0-9a-f-]+$/);
   });
@@ -137,7 +137,7 @@ test.describe("dashboard", () => {
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Import resume" }).click();
     const dialog = page.getByRole("dialog", { name: "Import a resume" });
-    await dialog.getByLabel("Upload résumé file").setInputFiles({
+    await dialog.getByLabel("Upload resume file").setInputFiles({
       name: "resume.pdf",
       mimeType: "application/pdf",
       buffer: makePdf([
@@ -146,8 +146,8 @@ test.describe("dashboard", () => {
         "Built the billing service used by 2 million customers.",
       ]),
     });
-    await dialog.getByRole("button", { name: "Parse résumé" }).click();
-    // Review step: a preview of the parsed résumé, then create it.
+    await dialog.getByRole("button", { name: "Parse resume" }).click();
+    // Review step: a preview of the parsed resume, then create it.
     await expect(dialog.getByRole("button", { name: "Open in editor" })).toBeVisible();
     expect(parsedText).toContain("Built the billing service");
     await expectAccessible(page);
