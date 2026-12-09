@@ -197,9 +197,15 @@ Connection budget: up to 16 Django connections per task (2 workers x 8 threads, 
 checkpointer connection per live tailoring stream (its own psycopg connection, closed when the stretch ends): at most
 `TAILOR_STREAMS_PER_PROCESS` (4) x 2 workers = 8, so up to 24 per task. A rolling deploy doubles it to 48, plus the two
 one-off tasks. The 24 is a soft ceiling: a stream whose client disconnects frees its slot while its worker finishes the
-step (up to about 100 s), holding its two connections outside the cap. Compare the total with the shared server's
-`max_connections` (portfolio-infra sets none, so the default 100 applies, shared with the other apps): check the
-server's real value and the other apps' budgets before the release.
+step (up to about 100 s), holding its two connections outside the cap.
+
+The shared server (checked 2026-12-09, read only, through SSM on the server): `max_connections` 100 and
+`superuser_reserved_connections` 3 (portfolio-infra sets neither), so the apps share 97; no database or login role has
+its own limit. Only Open Door shares it (Packwright and Folio use MongoDB): up to 15 per task (SQLAlchemy's default
+pool, 5 plus 10 overflow), 30 during its deploy, and its hourly cleanup up to 15 more. A ResumeIQ deploy therefore
+peaks at about 48 + 2 + 15 + 15 = 80. Deploying ResumeIQ and Open Door at the same time could reach about 96, at the
+limit, so never run their deploys together. To check again, in a server shell:
+`sudo docker exec "$(sudo docker ps --filter label=com.amazonaws.ecs.task-definition-family=postgres --format '{{.Names}}')" psql -X -U postgres -c 'SHOW max_connections'`.
 
 ## Turnstile
 
