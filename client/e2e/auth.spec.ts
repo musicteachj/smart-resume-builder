@@ -15,11 +15,11 @@ test.describe("register", () => {
 
     // Submit empty: each error sits under its field, and focus moves to the first invalid one.
     await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page.getByText("Name is required")).toBeVisible();
-    await expect(page.getByText("Email is required")).toBeVisible();
+    await expect(page.getByText("Enter your name.")).toBeVisible();
+    await expect(page.getByText("Enter your email.")).toBeVisible();
     await expect(page.getByLabel("Full name")).toBeFocused();
     await expect(page.getByLabel("Full name")).toHaveAttribute("aria-invalid", "true");
-    await expect(page.getByLabel("Full name")).toHaveAccessibleDescription("Name is required");
+    await expect(page.getByLabel("Full name")).toHaveAccessibleDescription("Enter your name.");
     await expectAccessible(page);
 
     const account = newAccount();
@@ -88,7 +88,7 @@ test.describe("password reset", () => {
     await expectAccessible(page);
 
     await page.getByRole("button", { name: "Send reset link" }).click();
-    await expect(page.getByText("Email is required")).toBeVisible();
+    await expect(page.getByText("Enter your email.")).toBeVisible();
 
     await page.getByLabel("Email").fill(newAccount().email);
     await page.getByRole("button", { name: "Send reset link" }).click();
@@ -111,7 +111,7 @@ test.describe("password reset", () => {
     await page.getByLabel("New password", { exact: true }).fill(newPassword);
     await page.getByLabel("Confirm new password").fill("does-not-match-1");
     await page.getByLabel("Confirm new password").blur();
-    await expect(page.getByText("Passwords don't match")).toBeVisible();
+    await expect(page.getByText("Passwords don't match.")).toBeVisible();
     await expectAccessible(page);
 
     await page.getByLabel("Confirm new password").fill(newPassword);

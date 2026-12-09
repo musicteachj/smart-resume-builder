@@ -6,9 +6,7 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export interface TailorSuggestion {
-  bullet_id: string;
-  current: string;
-  suggested: string;
-  adds: string[];
+export interface BankError {
+  code: string;
+  detail: string;
 }

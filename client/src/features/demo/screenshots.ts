@@ -17,7 +17,7 @@ export const SCREENSHOTS: { src: string; alt: string; caption: string }[] = [
   },
   {
     src: tailor,
-    alt: "Tailoring a resume to a job description, with an ATS match score",
-    caption: "Tailor to a job description and see an ATS match score. Illustrative example.",
+    alt: "The tailoring page: a finished run with its steps, a match score, and a tailored resume whose lines cite their sources",
+    caption: "Tailor to a job description: it asks what your bank is missing, then cites a source for every line. Illustrative example.",
   },
 ];

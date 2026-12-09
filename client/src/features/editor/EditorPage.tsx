@@ -26,6 +26,7 @@ import type { ExportFormat } from "./exportFormats";
 import { resumeToText } from "./exportText";
 
 import { EditorSessionProvider, type EditorSession } from "./EditorSession";
+import { SaveErrorNotice } from "./components/SaveIndicator";
 import { EditorTopBar } from "./EditorTopBar";
 import { CollapsibleSection } from "./components/CollapsibleSection";
 import { editorSchema, toFormValues, type EditorValues } from "./editorSchema";
@@ -43,10 +44,10 @@ const SECTION_PANELS: Record<
   { title: string; description?: string; defaultOpen?: boolean; node: ReactNode }
 > = {
   summary: { title: "Summary", description: "A short professional overview", node: <SummarySection /> },
-  experience: { title: "Work experience", node: <ExperienceSection /> },
-  education: { title: "Education", node: <EducationSection /> },
-  skills: { title: "Skills", node: <SkillsSection /> },
-  projects: { title: "Projects", defaultOpen: false, node: <ProjectsSection /> },
+  experience: { title: "Work experience", description: "Your roles, dates, and achievements", node: <ExperienceSection /> },
+  education: { title: "Education", description: "Schools, degrees, and dates", node: <EducationSection /> },
+  skills: { title: "Skills", description: "Tools and strengths, grouped by category", node: <SkillsSection /> },
+  projects: { title: "Projects", description: "Side projects and other work worth showing", defaultOpen: false, node: <ProjectsSection /> },
 };
 
 export function EditorPage() {
@@ -84,7 +85,7 @@ export function EditorPage() {
   }
 
   // Key by id so navigating editor→editor (e.g. opening a freshly saved tailored copy)
-  // remounts the form with the new résumé's values rather than keeping the old ones;
+  // remounts the form with the new resume's values rather than keeping the old ones;
   // the revision does the same after a restore.
   return (
     <EditorForm
@@ -137,7 +138,7 @@ function EditorForm({ resume, onRemount }: { resume: Resume; onRemount: () => vo
       const blob = new Blob([resumeToText(content, sectionOrder)], { type: "text/plain;charset=utf-8" });
       downloadBlob(`${base}.txt`, blob);
     } else {
-      // .docx — apply the chosen document font, else the template's default face.
+      // .docx: apply the chosen document font, else the template's default face.
       const font = docxFontName(documentFont) ?? (getTemplate(template).font === "sans" ? "Arial" : "Georgia");
       void resumeToDocxBlob(content, { sectionOrder, font }).then((blob) =>
         downloadBlob(`${base}.docx`, blob),
@@ -150,6 +151,7 @@ function EditorForm({ resume, onRemount }: { resume: Resume; onRemount: () => vo
       <FormProvider {...methods}>
         <div className="flex h-dvh flex-col bg-background">
           <EditorTopBar status={status} errorDetail={errorDetail} onExport={exportAs} />
+          <SaveErrorNotice status={status} detail={errorDetail} />
           <main
             id={MAIN_CONTENT_ID}
             tabIndex={-1}
@@ -187,7 +189,7 @@ function EditorForm({ resume, onRemount }: { resume: Resume; onRemount: () => vo
               </SortableList>
             </div>
 
-            {/* Live preview. Its headings are the résumé's own (name, sections). */}
+            {/* Live preview. Its headings are the resume's own (name, sections). */}
             <section aria-label="Resume preview" className="min-h-0 overflow-y-auto bg-surface-variant p-6">
               <div className="mx-auto max-w-[816px] shadow-medium">
                 <div ref={printRef}>

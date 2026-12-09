@@ -18,7 +18,7 @@ import { downloadBlob, safeFileName } from "@/lib/download";
 
 import { CoverLetterEditor } from "./CoverLetterEditor";
 
-/** Manage a résumé's saved cover letters: list, open/edit, generate new, delete. */
+/** Manage a resume's saved cover letters: list, open/edit, generate new, delete. */
 export function CoverLettersModal({ onClose }: { onClose: () => void }) {
   const { id: resumeId = "" } = useParams<{ id: string }>();
   const qc = useQueryClient();
@@ -80,7 +80,13 @@ export function CoverLettersModal({ onClose }: { onClose: () => void }) {
           description: "You'll lose this cover letter's unsaved changes if you close.",
         }}
         title="Cover letters"
-        description="Saved cover letters for this résumé."
+        description={
+          view !== "editor"
+            ? "Saved cover letters for this resume."
+            : editing
+              ? "Edit this saved cover letter, then save your changes."
+              : "Write a cover letter for a job posting, then review and save it."
+        }
       >
         {view === "editor" ? (
           <CoverLetterEditor

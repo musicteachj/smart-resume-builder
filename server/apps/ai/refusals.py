@@ -12,6 +12,13 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "ai_daily_used": (503, _DAILY_USED),
     "ai_provider_limit": (503, _DAILY_USED),
     "ai_visitor_used": (429, f"You've used this demo's live AI allowance. {_FREE_PATH}"),
+    # A tailoring run refused on the visitor cap while a run of the same stretch with an empty bank and posting
+    # would still fit (`stretch.smallest_micros`): the allowance is not used up, this run is too large for it.
+    "ai_run_too_large": (
+        429,
+        "This run is larger than what's left of your demo's live AI allowance. A shorter job posting or a smaller "
+        f"experience bank may fit. {_FREE_PATH}",
+    ),
     "ai_busy": (
         429,
         "Another AI request from this demo is still running. Please wait for it to finish, then try again. "

@@ -6,11 +6,13 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { AIUsage } from './aIUsage';
-import type { TailorSuggestion } from './tailorSuggestion';
 
-export interface TailorJDResponse {
-  match_score: number;
-  missing_keywords: string[];
-  suggestions: TailorSuggestion[];
+/**
+ * `_gate`'s 429 for an account over its daily or monthly count (the shape every AI endpoint uses).
+ */
+export interface TailorUsageLimit {
+  detail: string;
+  /** "daily" or "monthly". */
+  scope: string;
   ai_usage: AIUsage;
 }

@@ -10,7 +10,7 @@ cover letter, and export a clean, ATS-safe PDF, Word document, or plain-text fil
 ## Live demo
 
 **https://resumeiq.jameslittlefield.net**. The public site runs in demo mode: **Try the live demo** passes a Cloudflare bot check and opens a throwaway guest
-account with a sample resume, no sign-up. Guests get a small AI allowance, accounts and passwords don't exist, and a
+account with a sample resume, no sign-up. Guests start with a seeded experience bank and a small AI allowance, accounts and passwords don't exist, and a
 guest and its data are deleted after 24 hours. A monthly dollar budget caps total AI spend; when it is spent, the AI
 buttons say so and the rest of the editor keeps working. Details are on the in-app Privacy and Terms pages.
 
@@ -28,8 +28,12 @@ buttons say so and the rest of the editor keeps working. Details are on the in-a
 **AI assist (Claude)**
 - Import an existing resume from PDF, DOCX, or pasted text; review the parsed result before it's created
 - Improve individual bullets and generate a professional summary
-- Tailor to a job description: ATS match score, missing keywords, and suggested edits, then apply them in place
-  or save a tailored copy
+- Experience bank: one page of your roles, projects, skills, education, and facts, each saying where it came from
+  (copied from a resume, your answer while tailoring, or added by you). Fill it from a resume, edit, add, or delete
+  entries, or start fresh from a resume
+- Tailor to a job: paste or upload a posting and the workflow picks entries from your bank, asks about gaps and
+  missing numbers, streams each step, writes a draft where every claim cites its bank source, fact-checks it, scores
+  the match, and saves a new tailored resume
 - ATS health check: score the resume on its own (no job description) with a list of fixes
 - Cover letters: generate from a job description, edit, save several per resume, and regenerate later
 
@@ -40,7 +44,7 @@ buttons say so and the rest of the editor keeps working. Details are on the in-a
 
 **Accounts and privacy**
 - Email and password sign-in (Google sign-in planned), with password reset by email
-- An Account page where you can delete your account and every résumé, version, and cover letter with it
+- An Account page where you can delete your account and every resume, version, and cover letter with it
 - Plain-language Privacy and Terms pages that say exactly what is stored and what is sent to Claude
 - AI limits: on the public demo, each guest has a small dollar allowance and a call cap; with accounts on, each
   user has daily and monthly call limits (10 and 50). A failed or declined AI request isn't counted against them
@@ -60,7 +64,7 @@ buttons say so and the rest of the editor keeps working. Details are on the in-a
 | API client | Orval: a typed axios + TanStack Query client generated from the backend's OpenAPI schema |
 | Backend | Django 5.2, Django REST Framework, SimpleJWT, drf-spectacular (OpenAPI) |
 | Database | PostgreSQL 17 (Docker locally, the shared Postgres server in production) |
-| AI | Anthropic Claude via the Python SDK: Claude Haiku 5.5 for quick edits, Claude Sonnet 5.5 for tailoring, parsing, cover letters, and the ATS check |
+| AI | Anthropic Claude via the Python SDK: Claude Haiku 5.5 for quick edits, Claude Sonnet 5.5 for tailoring, parsing, cover letters, and the ATS check; LangGraph runs the tailoring workflow, with its state checkpointed in Postgres |
 | CI | GitHub Actions (lint, typecheck, tests, schema drift, Docker smoke test, dependency audit, Playwright end-to-end and axe accessibility checks) and CodeQL |
 | Hosting | One Docker image (gunicorn serves the API and the built SPA) on AWS ECS (shared EC2 host) behind an ALB, with SSM Parameter Store secrets and Route 53; see `docs/DEPLOYMENT.md` |
 
@@ -71,6 +75,9 @@ flowchart LR
   B["Browser: React SPA"] -->|HTTPS| W["AWS WAF<br/>per-IP rate rules"] --> A["ALB<br/>TLS 1.2+"]
   A --> D["Django + DRF on gunicorn<br/>ECS task on a shared EC2 host"]
   D --> P[("PostgreSQL 17")]
+  D --> G["Tailoring graph<br/>LangGraph, streamed over SSE"]
+  G -.->|checkpoints| P
+  G --> S
   D --> S["service._call"] --> L{"Dollar ledger:<br/>reserve, then settle"}
   L -->|within budget| C["Claude API<br/>Haiku 5.5 / Sonnet 5.5"]
   B -.->|bot check| T["Cloudflare Turnstile"]
@@ -83,9 +90,11 @@ failover) lives in a separate CDK repository shared by the portfolio's apps.
 ## AI engineering
 
 **Model routing.** Claude Haiku 5.5 handles the short rewrites (bullet, summary) at low effort; Claude Sonnet 5.5
-handles judgment and extraction (tailoring at medium effort, cover letter, ATS check, import). Tailoring, the ATS
-check, and import return JSON through structured outputs with strict schemas (every field required,
-`additionalProperties: false`).
+handles judgment and extraction (cover letter, ATS check, import). The tailoring workflow splits its steps by
+difficulty: Haiku selects entries, finds gaps, and scores (low effort), and Sonnet rewrites (medium effort) and
+fact-checks (low effort). Each step has its own reply cap and effort in settings (`TAILOR_MAX_TOKENS_*`,
+`TAILOR_EFFORT_*`). The tailoring steps, the ATS check, and import return JSON through structured outputs with
+strict schemas (every field required, `additionalProperties: false`).
 
 **One path to the model.** Every call goes through `service._call` (`server/apps/ai/service.py`):
 
@@ -101,30 +110,79 @@ fixed order, never held across a model call, a sweeper for stale reservations). 
 allowance and call cap, a per-user burst throttle, per-IP limits on starting a guest, a WAF rule on AI requests per
 IP, and a spend limit on the Anthropic workspace itself. Setting the budget to 0 turns live AI off without a deploy.
 
-**Untrusted input and output.** Résumés and job descriptions come from anywhere (a pasted posting, a PDF with white
+**Why LangGraph here.** Tailoring is the one feature that is a workflow, not a request and a response: it has
+several model steps, it has to stop and ask the person a question, and it has to pick up where it stopped, possibly
+minutes later or after a dropped connection. LangGraph gives that a pause (`interrupt`), a resume, and state saved
+in Postgres between requests, and each step streams to the browser as it finishes. The portfolio's other apps don't
+need it: Open Door and Folio answer one request with one response, or have their own patterns for the work they do.
+Every step still goes through `service._call` and the ledger, and the budget is checked before each stretch from one
+pause to the next, never held across one.
+
+```mermaid
+flowchart TD
+  S([start]) --> SEL["select<br/>pick bank entries"] --> GAP["find_gaps<br/>gaps and missing numbers"]
+  GAP -->|questions| ASK["ask<br/>pause for the person's answers"]
+  GAP -->|none| RW
+  ASK --> RW["rewrite<br/>draft, every claim cites its entry"]
+  RW --> FC["fact_check<br/>against the bank"]
+  FC -->|questions to ask, under 2 rewrites| ASK
+  FC --> SC["score<br/>match score"]
+  SC -->|not good enough, at most 2 rewrites| RW
+  SC --> FIN["finish<br/>remove unsupported claims, save"]
+```
+
+**Untrusted input and output.** Resumes and job descriptions come from anywhere (a pasted posting, a PDF with white
 text), so the visitor's material reaches Claude only inside tags (`<resume>`, `<job_description>`, ...) that every
 system prompt calls data, never instructions, and tags written inside the material are defused (lookalike
 brackets, HTML entities, and zero-width characters included). The tags are a second layer, not a guarantee: the evals below measure them. Every answer is
-checked before the client sees it: tailoring suggestions must point at real bullets (their "current" text is the
-real bullet, not the model's copy), and every rewrite, keyword, and letter must fit the limits the résumé editor
-enforces.
+checked before the client sees it: every tailored claim must cite a real bank entry, the fact-check runs against the
+bank, `finish` removes any claim the bank doesn't support, and every rewrite and letter must fit the limits the resume
+editor enforces.
 
-**Privacy.** The editing features never send contact details to the model, only which ones exist; importing a résumé
-is the exception, since parsing it means sending its text as written. Résumé text in a prompt is capped at 20,000
-characters and a job description at 8,000, and logs carry counts, ids, and costs, never résumé text or prompts.
+**Privacy.** The editing features never send contact details to the model, only which ones exist; importing a resume
+is the exception, since parsing it means sending its text as written. Resume text in a prompt is capped at 20,000
+characters, a job description at 8,000, and the experience bank sent to tailoring at 12,000, and logs carry counts, ids, and costs,
+never resume text or prompts.
 
 **Evals.** The unit and e2e suites mock Claude; `manage.py run_ai_evals --live` runs 12 real cases (6 of them prompt
 injection: a hidden instruction in a bullet, a job description that tries to force a perfect score, white text in an
-imported résumé) through the production code and grades them deterministically for groundedness, shape, and
+imported resume) through the production code and grades them deterministically for groundedness, shape, and
 injection. Latest result: 24 of 24 runs passed; before the input hardening, the cover-letter injection succeeded in
 both of its runs. See [`docs/evals/`](docs/evals/).
+
+**Tailoring workflow eval.** The experience-bank tailoring workflow is a LangGraph graph: it selects entries, asks
+about gaps, writes a draft where every claim cites its source, fact-checks the draft, and scores it. Before its UI was
+built, the workflow had to pass a gate: beat the old single call on invented claims, within the $10 monthly budget. `run_ai_evals --live --feature tailor-run` runs 8 cases (a clean
+match, gaps, a vague number, an answered question, two entries that disagree, and three prompt injections) 3 times
+each through both. An LLM judge grades every claim against the experience bank that side actually had. The judge is
+a different model from the workflow's fact-check, uses its own rubric, and sees each claim's place on the resume but
+never its citation.
+
+| | Workflow | Single call |
+|---|---|---|
+| Unsupported claims, all | 0 of 268 (0%) | 33 of 84 (39%) |
+| Unsupported claims, bullets only | 0 of 108 (0%) | 33 of 84 (39%) |
+| Most in one run | 0 | 3 |
+| Cost per run, actual | $0.020 typical, $0.043 max | $0.009 |
+
+What the numbers don't say:
+
+- **How it tailors.** The workflow rewords few bullets (13 of 108). It tailors mainly through which entries it picks,
+  their order, a new summary and skills list, and the questions it asks. The single call rewrites every suggestion.
+- **The judge is a model too.** Some of the single call's flags are borderline (a database named where the bank
+  names none), and it passed some claims a person would flag.
+- **It caught a bug.** Declining a "what's the number?" question stripped figures the bank already stated. After
+  the fix, the figure stayed in 9 of 9 runs, up from 4 of 9.
+
+The full results, with every judged claim listed for hand-checking, are in
+[`docs/evals/tailoring-scorecard.md`](docs/evals/tailoring-scorecard.md).
 
 ## Repository layout
 
 ```
 client/              React + Vite + Tailwind frontend
 client/e2e/          Playwright end-to-end and accessibility tests (Chromium + WebKit)
-server/              Django + DRF API (apps: accounts, resumes, ai, demo)
+server/              Django + DRF API (apps: accounts, resumes, ai, bank, demo)
 docs/                DEPLOYMENT.md (deploy values), DESIGN.md (design system), evals/ (AI eval scorecard), design/ (logo and brand assets), qa/ (manual Safari and VoiceOver checklist)
 screens/             High-fidelity design mockups (visual reference)
 .github/workflows/   CI and CodeQL

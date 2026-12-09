@@ -17,7 +17,7 @@ export interface TemplateStyle {
   heading: "ruled" | "minimal";
 }
 
-/** The one source of truth for templates — consumed by ResumeDocument, the gallery, and the dashboard. */
+/** The one source of truth for templates: consumed by ResumeDocument, the gallery, and the dashboard. */
 export const TEMPLATES: TemplateStyle[] = [
   {
     id: "classic",
@@ -86,7 +86,7 @@ export function getTemplate(id: string): TemplateStyle {
 export interface DocumentFont {
   id: string;
   label: string;
-  /** CSS font-family stack — system/ATS-safe fonts only (no web fonts in the document). */
+  /** CSS font-family stack: system/ATS-safe fonts only (no web fonts in the document). */
   family: string;
   kind: "serif" | "sans";
 }

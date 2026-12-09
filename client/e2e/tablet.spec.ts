@@ -30,11 +30,16 @@ test.describe("tablet", () => {
     }
   });
 
-  test("dashboard, account, and editor", async ({ page, user }) => {
+  test("dashboard, experience bank, account, and editor", async ({ page, user }) => {
     const resume = await createResumeViaApi(page, user);
 
     await page.goto("/dashboard");
     await expect(page.getByRole("heading", { level: 1, name: "Your resumes" })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await expectAccessible(page);
+
+    await page.goto("/bank");
+    await expect(page.getByRole("heading", { level: 1, name: "Experience bank" })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectAccessible(page);
 
@@ -52,7 +57,7 @@ test.describe("tablet", () => {
       await expect(button).toBeInViewport();
     }
     await expectNoHorizontalScroll(page);
-    // The preview (light-only résumé document) is scanned in editor.spec.ts.
+    // The preview (light-only resume document) is scanned in editor.spec.ts.
     await expectAccessible(page, { exclude: ['[aria-label="Resume preview"]'] });
 
     // The form and the preview both get room on a portrait tablet.

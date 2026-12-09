@@ -15,11 +15,6 @@ class GenerateSummaryRequestSerializer(serializers.Serializer):
     content = ResumeContentSerializer()
 
 
-class TailorJDRequestSerializer(serializers.Serializer):
-    content = ResumeContentSerializer()
-    job_description = serializers.CharField(max_length=8000)
-
-
 class ParseResumeRequestSerializer(serializers.Serializer):
     text = serializers.CharField(max_length=20000)
 
@@ -42,20 +37,6 @@ class ImproveBulletResponseSerializer(serializers.Serializer):
 
 class GenerateSummaryResponseSerializer(serializers.Serializer):
     summary = serializers.CharField()
-    ai_usage = AIUsageSerializer()
-
-
-class TailorSuggestionSerializer(serializers.Serializer):
-    bullet_id = serializers.CharField()
-    current = serializers.CharField()
-    suggested = serializers.CharField()
-    adds = serializers.ListField(child=serializers.CharField())
-
-
-class TailorJDResponseSerializer(serializers.Serializer):
-    match_score = serializers.IntegerField()
-    missing_keywords = serializers.ListField(child=serializers.CharField())
-    suggestions = TailorSuggestionSerializer(many=True)
     ai_usage = AIUsageSerializer()
 
 

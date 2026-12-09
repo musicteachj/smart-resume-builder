@@ -9,6 +9,149 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+The experience bank and a tailoring workflow built on it. Your experience lives in one place (a bank of roles,
+projects, skills, education, and facts, each saying where it came from), and tailoring a resume to a job posting is now
+a LangGraph workflow that picks entries, asks about gaps and missing numbers, writes a draft where every claim cites
+its bank source, fact-checks it, scores it, and saves a new resume. In the eval, it wrote 0 of 268 unsupported claims
+against 33 of 84 for the old single call, at about $0.02 a run. It replaces the tailor modal, and the visual
+walkthrough fixes that came with it make the interface say "resume" everywhere.
+
+### Added
+
+- The experience bank API (`apps.bank`): a per-user store of roles, projects, education, skills, and facts at
+  `/api/bank/entries` (list, create, patch, delete; 200-entry cap), with `fill-from-resume` and `replace-from-resume`
+  to copy a resume in without AI. Entries record where they came from, and facts attach to a parent entry.
+  Bank entries count toward a demo guest's storage cap, and deleting one is never blocked by it.
+- Demo guests now start with a seeded experience bank (their sample resume plus two more projects and two facts,
+  marked as demo seed), and `/api/demo/status` returns a sample job posting. The posting asks for Terraform, which
+  the bank lacks, and for a deploy speedup the bank states without a figure. `apps/demo/sample_tailoring.py` holds the
+  hand-written answers that go with them.
+- The tailoring engine (`apps/ai/tailor/`): a LangGraph workflow that selects bank entries, asks about gaps
+  and missing figures, writes a draft where every bullet and skill cites its entry, fact-checks it, and scores it. A
+  claim no entry supports is removed, never shipped. Runs pause for the person's answers in Postgres checkpoints.
+  `stretch.py` prices each stretch (one pause to the next) at its worst case, so the budget can be checked before
+  it starts.
+- The tailoring API (`/api/ai/tailor-runs`): start a run from a resume and a job posting, answer its
+  questions, or continue it, each streamed as Server-Sent Events (`run`, `step`, `questions`, `result`, `error`, and a
+  heartbeat every 10 seconds), plus `GET /api/ai/tailor-runs/<id>` for its status. An empty bank is filled from the
+  resume first. A run counts as one AI use when it starts; answering or continuing never counts again and has its own
+  throttle (`tailor-continue`, 60 an hour). The budget for the next stretch is checked before anything runs, from the
+  same bank the run is then sent. A dropped connection or a budget refusal mid-run leaves the run to continue later,
+  without asking answered questions again. A demo guest's questions carry the demo's hand-written sample answer.
+  One run per user streams at a time (another start, answer, or continue gets 409 `run_busy`), and a run that
+  failed can be continued three times before it asks for a new run. A refused start leaves the bank as it was, and
+  a demo guest's sample answer is offered only for the kind of question it was written for. Each server process
+  streams at most `TAILOR_STREAMS_PER_PROCESS` runs at once (default 4), so `/health` always has a thread; past it
+  a start, answer, or continue gets 503 `tailor_busy` ("Tailoring is busy right now. Try again in a minute.") with
+  nothing counted or saved.
+- The Experience bank page (`/bank`), with "Resumes" and "Experience bank" links in the app header. Entries are grouped
+  by kind (roles, projects, skills, education, facts) with a kind filter, and each says where it came from (copied
+  from a resume, your answer while tailoring for a job, the demo's sample, or added or edited by you). Facts sit
+  inside the entry they're about. Add, edit, and delete entries in a dialog (no AI rewrite here: the bank holds your
+  own words); deleting asks first, and closing with unsaved changes asks too. An empty bank offers to copy a resume
+  in, and "Start fresh from a resume" replaces the whole bank after a confirmation that says what it deletes. A full
+  bank and the demo's storage limit show the server's friendly message. Covered by `client/e2e/bank.spec.ts`
+  (Chromium and WebKit, axe in light and dark) and the tablet pass.
+- A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
+  says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
+  summary line).
+- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against the old single
+  call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
+  268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).
+- Delete a tailoring run (`DELETE /api/ai/tailor-runs/<id>`): a run that is not running is removed with its saved
+  workflow state, and the tailored resume it saved stays. A run that is streaming answers 409. Open to demo guests;
+  deleting counts toward the per-user `writes` limit (a throttled delete answers 429 `rate_limited`).
+  `GET /api/ai/tailor-runs/<id>` now also returns the job title, the posting, when the run started, its source
+  resume, and `live` (true while a step is still running on the server).
+
+### Changed
+
+- "Tailor to job description" is now its own page (`/resumes/:id/tailor`), built from the experience bank. The
+  editor's AI menu saves your edits, then opens it. A steps rail shows the run as it streams (pick experience, find
+  gaps, your answers, write, fact-check, score), and each finished step is announced to screen readers. The run stops
+  to ask about gaps, missing numbers, and claims that don't match the bank; a demo guest's questions come with an
+  editable sample answer, and typed answers are kept for the browser session. The result is saved as a new resume
+  ("Tailored: <job title>"), shown with its match score, what the fact-check fixed or removed, and a preview whose
+  lines cite their bank entries (hover or focus a numbered marker to see the entry). A reload picks the run up again
+  (waiting first if a step is still running on the server), a dropped connection offers Continue at no extra
+  credit, and "Start over" deletes the run after a confirm. A demo
+  guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
+  resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
+- Production settings: the per-guest AI budget goes from $0.15 to $0.60 (`AI_VISITOR_BUDGET_USD`, also the new
+  `settings.py` default) and demo starts per IP go from 10 to 3 a day (`DEMO_STARTS_PER_DAY`). A tailoring run is
+  preflighted, not held: the guest's spend plus the next stretch's worst case must fit under the cap, and each step
+  reserves only its own call. An English run fits for a fresh guest at any bank size; one with a non-Latin bank or
+  posting (priced by UTF-8 bytes, two to four times as much) may not. The $0.60 is real spend, so two guests from
+  one network can use up a day's paced allowance; Turnstile, the start limit, and the monthly budget bound it, and a
+  per-IP dollar cap stays open (`docs/DEPLOYMENT.md`).
+- The daily demo start limit counts successful starts only: a failed bot check, a full demo, or a bad request no
+  longer uses one of a network's 3 starts a day, and a network at the limit is still refused before the bot check.
+  The hourly limit (5) still counts every attempt. The binding check runs again under a per-network lock inside the
+  transaction that creates the guest and records the start there, so concurrent starts cannot pass the limit and a
+  start that fails after creating the guest is not counted.
+- A tailoring run refused on the guest's allowance while a smaller run would still fit now answers 429
+  `ai_run_too_large` ("This run is larger than what's left of your demo's live AI allowance. A shorter job posting or
+  a smaller experience bank may fit.") at the start, the answers, and a continue. "You've used this demo's live AI
+  allowance" (`ai_visitor_used`) now means even a run with an empty bank and posting would not fit. A run that would
+  fit once the guest's own AI call still in flight settles answers `ai_busy` instead. The tailoring page treats
+  `ai_run_too_large` like `ai_visitor_used`: no Continue, and "Back to the editor" as the main action.
+- `deploy/smoke.sh` has a fifth check: an unauthenticated `GET /api/ai/tailor-runs/<zero uuid>` answers 401.
+- New dependencies: `langgraph` and `langgraph-checkpoint-postgres`. The setup task's migrate creates the checkpoint
+  tables.
+- **Deploy order:** run the `PortfolioApps` deploy in portfolio-infra right after this release's deploy; until then the
+  hourly cleanup still runs 1.1.0 code, which fails on guests that own bank or run rows (`docs/DEPLOYMENT.md`).
+
+### Fixed
+
+- Source popovers on the tailoring result are named "Source N" for screen readers. A peek puts nothing in the Tab
+  order and closes when focus leaves its marker, and a source marker never wraps onto a line by itself.
+- A tailoring run that stops at the visitor's budget or with AI turned off hides Continue (it could not succeed) and
+  makes "Back to the editor" the main action. A run paused by a refusal shows "Paused", not "Interrupted", and the
+  steps rail and the tablet progress bar read the same live and after a reload.
+- The chosen answer chip on a tailoring question is clearly marked, "Sample answer" shows only while the text is the
+  sample, the posting header shows the posting's first line until the job title arrives, and the working column is
+  centered on desktop. The "Find gaps" step reads "1 gap, 1 missing number", and the demo's sample posting is no
+  longer hard-wrapped.
+- The bank page says when the bank is full (200 entries) and disables "Add entry", and a fact no longer repeats its
+  parent entry's source line.
+- Modal and dialog backdrops now darken in dark mode, the file picker looks and works the same in the import
+  dialog, the cover letter editor, and the tailoring page, and the import paste box and cover letter fields have
+  visible labels.
+- The save indicator no longer grows the top bar (a refused save shows its full reason in a line under the top bar), the title field uses the free
+  width, the import preview is centered, and the template gallery fits the document font row at 1280 by 800.
+- The AI menu and usage pill use a bot icon and improve-bullet a pen, not a sparkle. Version history group labels
+  match the other eyebrow labels.
+- The interface says "resume" everywhere, including the privacy and terms pages. Auth and form errors are full
+  sentences ("Enter your email."), End date hints say what to leave blank, the cover letters dialog has a subtitle for
+  each view, and the editor sections have one-line descriptions.
+- The legal pages and the sign-in, register, and reset pages share the landing page's footer and gutter. The landing
+  page's feature grid shows three across at desktop width, and a failed "New resume" shows a tinted error.
+- The privacy page says what tailoring sends to Anthropic (the posting, the experience bank, and your answers) and
+  lists the experience bank and tailoring runs, with their saved progress, under what we store and how to delete them.
+- "Scored before the claims it couldn't verify were removed" shows only when the claims really were removed after
+  the score, not after a last rewrite that removed them before it.
+- "Fixed with your answer" appears on the tailoring result for each conflict question you answered: the server now
+  keeps them through the last fact-check and returns them as `fixed`.
+- Answers the server won't take (a question already answered differently) show the server's reason with Continue,
+  which resumes with the answers already saved, instead of a generic error with no way forward.
+- In the import dialog, typing or pasting text drops a chosen file, so the text is what gets parsed.
+- A demo guest whose resume limit stops a finished run from saving gets Continue right away, with a line saying to make
+  room first; Continue saves the result without another AI call.
+
+### Security
+
+- LangSmith and LangChain tracing are forced off in `settings.py`, so no resume text can reach a third party through
+  LangGraph.
+
+### Removed
+
+- `/api/ai/tailor-jd`, the old single-call tailoring endpoint. The tailoring workflow replaces it; the service call
+  stays as the eval baseline.
+- The old tailor modal (score, keyword chips, and bullet suggestions applied to the open resume), replaced by the
+  tailoring page.
+
 ## [1.1.0] - 2026-12-05
 
 A security and AI-quality pass on the live demo, from a senior review of what a visitor (or a tool they paste from)
@@ -865,7 +1008,8 @@ Project planning and Phase 1 scaffold.
 - Abandoned prior scaffold (pnpm workspaces, `packages/shared`, Prisma schema, implementation
   guide) — superseded by the fresh Django + React plan in `PLAN.md`
 
-[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.17.0...v1.0.0
 [0.17.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.16.0...v0.17.0

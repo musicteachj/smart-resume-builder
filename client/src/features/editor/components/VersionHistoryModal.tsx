@@ -46,7 +46,7 @@ type Busy = "save" | "rename" | "restore" | "delete" | null;
  * visible. Inert: its links aren't focusable, matching TemplateGallery's thumbnails.
  */
 const SnapshotPreview = memo(function SnapshotPreview({ version }: { version: ResumeVersion }) {
-  // A snapshot has the résumé's document fields; normalize it like one so older
+  // A snapshot has the resume's document fields; normalize it like one so older
   // snapshots (missing newer fields) still render.
   const values = useMemo(() => toFormValues(version as unknown as Resume), [version]);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -81,7 +81,7 @@ const SnapshotPreview = memo(function SnapshotPreview({ version }: { version: Re
   );
 });
 
-/** Browse, save, rename, delete, and restore versions of the résumé being edited. */
+/** Browse, save, rename, delete, and restore versions of the resume being edited. */
 export function VersionHistoryModal({ onClose }: { onClose: () => void }) {
   const session = useRequiredEditorSession();
   const { resumeId } = session;
@@ -181,7 +181,7 @@ export function VersionHistoryModal({ onClose }: { onClose: () => void }) {
         }}
         size="xl"
         title="Version history"
-        description="Earlier versions of this résumé. Restoring one saves the current version first, so you can undo it."
+        description="Earlier versions of this resume. Restoring one saves the current version first, so you can undo it."
       >
         <div className="grid h-[min(70vh,44rem)] grid-cols-[15rem_minmax(0,1fr)] gap-5">
           {/* Save + list */}
@@ -217,7 +217,7 @@ export function VersionHistoryModal({ onClose }: { onClose: () => void }) {
             ) : list.isError ? (
               <div className="space-y-2 py-6 text-center">
                 <p role="alert" className="text-sm text-destructive">
-                  Couldn't load this résumé's history.
+                  Couldn't load this resume's history.
                 </p>
                 <Button variant="secondary" size="sm" onClick={() => void list.refetch()}>
                   Try again
@@ -231,7 +231,7 @@ export function VersionHistoryModal({ onClose }: { onClose: () => void }) {
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
                 {groupByDay(versions).map((group) => (
                   <section key={group.heading} aria-label={group.heading}>
-                    <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <h3 className="mb-1 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                       {group.heading}
                     </h3>
                     <ul className="space-y-0.5">
@@ -356,7 +356,7 @@ export function VersionHistoryModal({ onClose }: { onClose: () => void }) {
         open={confirm === "restore"}
         onOpenChange={(o) => !o && setConfirm(null)}
         title="Restore this version?"
-        description="Your current résumé is saved to history first, so you can undo this."
+        description="Your current resume is saved to history first, so you can undo this."
         confirmLabel="Restore"
         onConfirm={confirmRestore}
       />

@@ -1,8 +1,9 @@
 """Hourly housekeeping for demo mode.
 
 Deletes expired guest accounts (their résumés, versions, cover letters, and usage logs cascade),
-charges abandoned AI reservations, drops expired refresh tokens, and prunes old settled
-reservations. Prints one summary line. Errors propagate so a scheduled task fails loudly.
+charges abandoned AI reservations, drops expired refresh tokens, prunes old settled
+reservations, and deletes tailoring checkpoint threads no run owns. Prints one summary line.
+Errors propagate so a scheduled task fails loudly.
 """
 
 from datetime import timedelta
@@ -15,12 +16,16 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.ai import ledger
+from apps.ai.tailor import checkpoints
 
 SETTLED_RETENTION = timedelta(days=35)
 
 
 class Command(BaseCommand):
-    help = "Delete expired demo guests, sweep stale AI reservations, flush expired tokens, prune old reservations."
+    help = (
+        "Delete expired demo guests, sweep stale AI reservations, flush expired tokens, prune old reservations, "
+        "and delete orphan tailoring checkpoints."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -36,8 +41,10 @@ class Command(BaseCommand):
         swept = ledger.sweep_stale(older_than=timedelta(minutes=settings.AI_STALE_RESERVATION_MINUTES))
         call_command("flushexpiredtokens", stdout=StringIO(), stderr=StringIO())
         pruned = ledger.prune_settled(older_than=SETTLED_RETENTION)
+        threads = checkpoints.delete_orphan_threads()
         self.stdout.write(
-            f"cleanup_demo: guests_deleted={guests_deleted} reservations_swept={swept} reservations_pruned={pruned}"
+            f"cleanup_demo: guests_deleted={guests_deleted} reservations_swept={swept} reservations_pruned={pruned} "
+            f"checkpoint_threads_swept={threads}"
         )
 
     def _delete_expired_guests(self, batch_size: int) -> int:

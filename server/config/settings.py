@@ -24,7 +24,7 @@ REPO_ROOT = BASE_DIR.parent
 # shared defaults; server/.env holds server-local secrets (e.g. ANTHROPIC_API_KEY).
 load_dotenv(REPO_ROOT / ".env")
 # override=True so a real value in server/.env wins over an empty/stale shell var
-# (common: an exported but blank ANTHROPIC_API_KEY). No-op in prod — there's no
+# (common: an exported but blank ANTHROPIC_API_KEY). No-op in prod: there's no
 # .env file in the image, so Secrets Manager env vars are never overridden.
 load_dotenv(BASE_DIR / ".env", override=True)
 
@@ -135,6 +135,7 @@ INSTALLED_APPS = [
     "apps.resumes",
     "apps.ai",
     "apps.demo",
+    "apps.bank",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -170,7 +171,7 @@ if not DEBUG:
         "whitenoise.middleware.WhiteNoiseMiddleware",
     )
 
-    # HTTPS hardening — TLS terminates at the ALB, which forwards plain HTTP with
+    # HTTPS hardening: TLS terminates at the ALB, which forwards plain HTTP with
     # X-Forwarded-Proto. Trusting that header makes request.is_secure() correct.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     # Env-overridable only so the local prod-container smoke test
@@ -236,6 +237,12 @@ DATABASES = {
 DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 5
 
 
+# LangGraph pulls in LangSmith, which turns tracing on from environment variables alone and would
+# send resume text to a third party. Force it off, overriding whatever the environment says.
+for _tracing_var in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+    os.environ[_tracing_var] = "false"
+
+
 # Password validation
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -268,6 +275,9 @@ PASSWORD_RESET_TIMEOUT = 3600  # seconds; reset links expire after 1 hour
 
 # REST framework / OpenAPI
 
+# Most entries one user may keep in the experience bank.
+BANK_MAX_ENTRIES = 200
+
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # SimpleJWT, plus a 401 for a demo guest past its expiry (apps/accounts/authentication.py).
@@ -285,6 +295,9 @@ REST_FRAMEWORK = {
         # Session refresh, keyed by IP: every page load refreshes, so it gets more room than login.
         "refresh": "60/min",
         "ai-burst": "20/hour",
+        # Answering or continuing a tailoring run, per user: not counted as AI uses, and kept out of "ai-burst" so
+        # reconnecting a dropped stream never trips it.
+        "tailor-continue": "60/hour",
         "writes": "120/min",
         # Password-reset email requests, keyed by IP: limits reset-email spam.
         "password-reset": "5/hour",
@@ -313,7 +326,7 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     # Schema + Swagger UI are open in dev (Orval reads /api/schema/) but
-    # login-gated in production — no anonymous API-surface disclosure.
+    # login-gated in production: no anonymous API-surface disclosure.
     "SERVE_PERMISSIONS": (
         ["rest_framework.permissions.AllowAny"]
         if DEBUG
@@ -323,10 +336,20 @@ SPECTACULAR_SETTINGS = {
     # need explicit names, or the generated TS enum gets a hash suffix.
     "ENUM_NAME_OVERRIDES": {
         "ResumeVersionKindEnum": "apps.resumes.models.ResumeVersion.Kind",
+        "BankEntryKindEnum": "apps.bank.models.BankEntry.Kind",
+        "BankEntrySourceEnum": "apps.bank.models.BankEntry.Source",
+        "TailorRunStatusEnum": "apps.ai.models.TailorRun.Status",
+        "TailorFindingProblemEnum": ["untraceable", "conflict"],
+        # The `event` names of the tailoring stream's events (`apps/ai/tailor/serializers.py`).
+        "TailorRunEventName": ["run"],
+        "TailorStepEventName": ["step"],
+        "TailorQuestionsEventName": ["questions"],
+        "TailorResultEventName": ["result"],
+        "TailorErrorEventName": ["error"],
     },
 }
 
-# JWT lifetimes — short access token (kept in JS memory), longer refresh (httpOnly cookie).
+# JWT lifetimes: short access token (kept in JS memory), longer refresh (httpOnly cookie).
 # Each refresh rotates the token and blacklists the old one, so logout can revoke
 # the cookie's token and a leaked refresh token dies at its next (or the real
 # user's next) refresh instead of living out its full 7 days.
@@ -340,7 +363,7 @@ SIMPLE_JWT = {
 }
 
 
-# CORS — Vite dev server locally; same-origin in production (SPA served by Django)
+# CORS: Vite dev server locally; same-origin in production (SPA served by Django)
 
 CORS_ALLOWED_ORIGINS = [CLIENT_URL] if CLIENT_URL else []
 # Allow credentials so the refresh cookie rides along (flows are same-origin in dev-via-proxy and prod).
@@ -355,7 +378,7 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Static files — WhiteNoise serves Django/admin/DRF static (collectstatic → STATIC_ROOT).
+# Static files: WhiteNoise serves Django/admin/DRF static (collectstatic → STATIC_ROOT).
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -367,7 +390,7 @@ STORAGES = {
 
 # Single-container SPA serving (production image only): the built React app is copied
 # to server/spa. WhiteNoise serves its hashed assets at the root; a catch-all view in
-# config.urls returns index.html for client-side routes. Absent in dev — Vite serves
+# config.urls returns index.html for client-side routes. Absent in dev: Vite serves
 # the SPA and proxies /api to Django.
 SPA_ROOT = BASE_DIR / "spa"
 if SPA_ROOT.exists():
@@ -425,6 +448,9 @@ LOGGING = {
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 AI_MODEL_SIMPLE = os.environ.get("AI_MODEL_SIMPLE", "claude-haiku-5-5")
 AI_MODEL_TAILOR = os.environ.get("AI_MODEL_TAILOR", "claude-sonnet-5-5")
+# The eval judge (`manage.py run_ai_evals`, apps/ai/evals/judge.py) only. Defaults to the tailoring model, which is
+# also the workflow's fact-check model; set another priced model for a judge independent of that check.
+AI_MODEL_EVAL_JUDGE = os.environ.get("AI_MODEL_EVAL_JUDGE", AI_MODEL_TAILOR)
 # Timeout chain: Anthropic (100s, no retry) < ALB idle (120s) < client axios (125s).
 AI_TIMEOUT_SECONDS = 100
 AI_SIMPLE_TIMEOUT_SECONDS = 30  # Haiku, one attempt (no retries)
@@ -455,6 +481,50 @@ def _env_int(name: str, default: str, *, minimum: int) -> int:
     return value
 
 
+_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _env_effort(name: str, default: str) -> str:
+    raw = (os.environ.get(name) or default).strip().lower()
+    if raw not in _EFFORT_LEVELS:
+        raise ImproperlyConfigured(f"{name} must be one of {', '.join(_EFFORT_LEVELS)}, got {raw!r}")
+    return raw
+
+
+# The tailoring workflow's model calls (apps/ai/tailor/calls.py): Haiku selects, finds gaps, and scores; Sonnet
+# rewrites and fact-checks. Each step's reply cap (thinking counts toward it) and effort, overridable per step, for
+# example TAILOR_MAX_TOKENS_REWRITE or TAILOR_EFFORT_FACT_CHECK. A tight cap keeps each step's reservation small.
+# The caps come from the approved live eval run of 2026-12-06 (docs/evals/tailoring-scorecard.md; output tokens from
+# the reservation telemetry), whose largest replies, thinking included, were: select 200, gaps 521, rewrite 655,
+# fact_check 225, score 648. Each cap leaves headroom over that. Rewrite gets the most (3000): a bigger bank than the
+# eval banks writes more roles and bullets, and every bullet and skill cites entry UUIDs (about 20 to 25 tokens each).
+# Fact_check stays at 2500 because it returns every finding (up to a safety cap of 50), so its reply can be far
+# longer than the measured 225.
+_TAILOR_STEPS = {
+    "select": (800, "low"),
+    "gaps": (1200, "low"),
+    "rewrite": (3000, "medium"),
+    "fact_check": (2500, "low"),
+    "score": (1000, "low"),
+}
+TAILOR_MAX_TOKENS = {
+    step: _env_int(f"TAILOR_MAX_TOKENS_{step.upper()}", str(tokens), minimum=256)
+    for step, (tokens, _effort) in _TAILOR_STEPS.items()
+}
+TAILOR_EFFORT = {
+    step: _env_effort(f"TAILOR_EFFORT_{step.upper()}", effort) for step, (_tokens, effort) in _TAILOR_STEPS.items()
+}
+# The most bank text sent in one call, in characters: whole entries are dropped past it (`tailor.calls._bounded`).
+# 12000 (James, 2026-12-07) keeps the whole-run worst-case reservation for a bank at the cap near $0.45
+# (`tailor.stretch`, priced from the start of a run: about $0.46 with a 2,000-character posting, $0.52 with the
+# longest; a bank well past the cap prices about $0.03 more, $0.49 to $0.55, because the preflight then counts the
+# cap's most expensive characters); 24000 put it near $0.75.
+TAILOR_BANK_MAX_CHARS = _env_int("TAILOR_BANK_MAX_CHARS", "12000", minimum=2000)
+# Concurrent tailoring streams per process (`apps/ai/tailor/stream.acquire_slot`). Each stream holds one gunicorn
+# request thread for its whole stretch (gthread: 2 workers x 8 threads, see the Dockerfile), and /health needs a free
+# one, so this stays well under the thread count. Past it a start, answer, or continue gets 503 `tailor_busy`.
+TAILOR_STREAMS_PER_PROCESS = _env_int("TAILOR_STREAMS_PER_PROCESS", "4", minimum=1)
+
 # Seconds a just-rotated refresh token keeps working (access token only, no new cookie), so two tabs
 # restoring a session at the same moment don't sign the visitor out. 0 turns the grace off.
 REFRESH_REUSE_GRACE_SECONDS = _env_int("REFRESH_REUSE_GRACE_SECONDS", "30", minimum=0)
@@ -481,7 +551,7 @@ AI_PACING_MULTIPLIER = _env_decimal("AI_PACING_MULTIPLIER", "3", minimum="1")
 # A day's allowance is never below this (capped by what the month has left).
 AI_DAILY_FLOOR_USD = _env_decimal("AI_DAILY_FLOOR_USD", "0.50", minimum="0")
 # What one demo guest may spend in all.
-AI_VISITOR_BUDGET_USD = _env_decimal("AI_VISITOR_BUDGET_USD", "0.15", minimum="0")
+AI_VISITOR_BUDGET_USD = _env_decimal("AI_VISITOR_BUDGET_USD", "0.60", minimum="0")
 # An unsettled reservation older than this is charged in full by the sweeper.
 AI_STALE_RESERVATION_MINUTES = _env_int("AI_STALE_RESERVATION_MINUTES", "10", minimum=1)
 

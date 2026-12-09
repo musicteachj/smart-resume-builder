@@ -58,7 +58,7 @@ export function DeleteAccountDialog({
       open={open}
       onOpenChange={handleOpenChange}
       title="Delete your account?"
-      description="This permanently deletes your account and all of your résumés, saved versions, and cover letters. It can't be undone."
+      description="This permanently deletes your account and all of your resumes, saved versions, and cover letters. It can't be undone."
     >
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         {formError && (

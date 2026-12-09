@@ -45,7 +45,9 @@ EXPOSE 8000
 ENTRYPOINT ["docker-entrypoint.sh"]
 # gthread: AI calls block for up to ~100s, and with sync workers three of them left
 # nothing to answer /health, so the ALB would replace the task. 2 workers x 8 threads
-# = 16 requests in flight per task (the Anthropic client is thread-safe).
+# = 16 requests in flight per task (the Anthropic client is thread-safe). A tailoring stream holds a
+# thread for its whole stretch, so TAILOR_STREAMS_PER_PROCESS (default 4, in config/settings.py) caps
+# them at 4 of each worker's 8 threads: at most 8 streams per task, the rest left for /health and the app.
 # --keep-alive must exceed the ALB idle timeout (120s) or the ALB sees stray 502s.
 # --graceful-timeout lets in-flight AI calls finish on deploy (ECS stopTimeout 120).
 # --max-requests recycles each worker after about 1000 requests (jittered so they don't

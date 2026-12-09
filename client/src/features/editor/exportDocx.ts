@@ -16,7 +16,7 @@ export function docxFontName(slug?: string): string | undefined {
 }
 
 /**
- * Build an ATS-safe .docx from the résumé content, sections in the saved order. The `docx`
+ * Build an ATS-safe .docx from the resume content, sections in the saved order. The `docx`
  * library is imported lazily so it stays out of the main bundle.
  */
 export async function resumeToDocxBlob(

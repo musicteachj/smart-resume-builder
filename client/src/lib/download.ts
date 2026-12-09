@@ -10,7 +10,7 @@ export function downloadBlob(filename: string, blob: Blob): void {
   URL.revokeObjectURL(url);
 }
 
-/** Sanitize a résumé title into a safe file basename (no extension). */
+/** Sanitize a resume title into a safe file basename (no extension). */
 export function safeFileName(title: string): string {
   return title.replace(/[^\w\- ]+/g, "").trim() || "resume";
 }

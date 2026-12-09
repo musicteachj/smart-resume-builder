@@ -43,7 +43,11 @@ export function ForgotPasswordPage() {
   return (
     <AuthShell
       title="Reset your password"
-      subtitle="Enter the email on your account and we'll send you a link to choose a new password."
+      subtitle={
+        sent
+          ? "Open the link in that email to choose a new password."
+          : "Enter the email on your account and we'll send you a link to choose a new password."
+      }
       footer={
         <>
           Remembered it?{" "}

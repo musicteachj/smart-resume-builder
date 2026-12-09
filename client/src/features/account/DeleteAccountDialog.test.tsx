@@ -43,14 +43,14 @@ describe("DeleteAccountDialog", () => {
   it("says what gets deleted", () => {
     renderDialog();
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      /permanently deletes your account and all of your résumés, saved versions, and cover letters/i,
+      /permanently deletes your account and all of your resumes, saved versions, and cover letters/i,
     );
   });
 
   it("requires the password before calling the server", async () => {
     renderDialog();
     await submit();
-    expect(await screen.findByText("Enter your password to confirm")).toBeInTheDocument();
+    expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
@@ -65,7 +65,7 @@ describe("DeleteAccountDialog", () => {
 
   it("deletes, clears the session and cached data, and goes home", async () => {
     mutateAsync.mockResolvedValue(undefined);
-    queryClient.setQueryData(["/api/resumes/"], [{ id: "r1", title: "Private résumé" }]);
+    queryClient.setQueryData(["/api/resumes/"], [{ id: "r1", title: "Private resume" }]);
     renderDialog();
     await userEvent.type(screen.getByLabelText("Password"), "sup3rSecret!");
     await submit();

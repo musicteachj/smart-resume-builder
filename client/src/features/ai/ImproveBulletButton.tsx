@@ -1,4 +1,4 @@
-import { RefreshCw, Wand2 } from "lucide-react";
+import { PenLine, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { useImproveBullet } from "@/api/generated/ai/ai";
@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { aiErrorMessage } from "./aiError";
 import { applyAiUsage } from "./aiUsage";
 
-/** Per-bullet "Improve with AI" — before/after with Accept / Regenerate. */
+/** Per-bullet "Improve with AI": before/after with Accept / Regenerate. */
 export function ImproveBulletButton({
   value,
   onAccept,
@@ -52,7 +52,7 @@ export function ImproveBulletButton({
         title={value.trim() ? "Improve with AI" : "Write a bullet first"}
         className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-variant hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <Wand2 className="h-4 w-4" />
+        <PenLine className="h-4 w-4" />
       </button>
 
       <Modal

@@ -38,6 +38,10 @@ Portfolio project deployed to AWS at `resumeiq.jameslittlefield.net` (after the 
   Local apps live in `server/apps/` (`accounts`, `resumes`, `ai`, `demo`, added Phase 2+).
 - **DB**: Postgres 17: `docker compose up -d` locally (a non-superuser `resumeiq` role, like production), the shared
   Postgres 17 on the portfolio EC2 server in prod (no RDS).
+- **Tailoring workflow**: LangGraph (`langgraph`, `langgraph-checkpoint-postgres`) in `apps/ai/tailor/`: a graph of
+  select, find gaps, ask (pauses for answers), rewrite, fact-check, score, finish, with its state checkpointed in the
+  app's Postgres (tables made by migration `ai/0006_tailor_checkpoints`) and each stretch streamed to the browser as
+  Server-Sent Events. LangSmith tracing is forced off in `settings.py`.
 - **AI**: Anthropic Python SDK (Phase 7); key via `ANTHROPIC_API_KEY`; per-user limits 10/day & 50/month
   (`AI_DAILY_LIMIT` / `AI_MONTHLY_LIMIT`, env-overridable; admins + DEBUG bypass those counts; admin is granted only
   with `manage.py set_admin <email>`, never by email at signup). Every call also goes through the dollar spend
@@ -45,7 +49,9 @@ Portfolio project deployed to AWS at `resumeiq.jameslittlefield.net` (after the 
   `AI_PACING_MULTIPLIER`, `AI_DAILY_FLOOR_USD`, `AI_VISITOR_BUDGET_USD`); admins and DEBUG pay dollars too, and
   `AI_MONTHLY_BUDGET_USD=0` turns live AI off. Models: `claude-haiku-5-5` (bullet, summary) and
   `claude-sonnet-5-5` (tailor, cover letter, ATS check, import), all calls through `service._call` (explicit
-  `effort`, refusal -> 422, cut-off reply -> error). These models reject forced `tool_choice`, so JSON comes from
+  `effort`, refusal -> 422, cut-off reply -> error). Tailoring is the graph's steps, each one a `service._call`
+  (Haiku selects, finds gaps, and scores; Sonnet rewrites and fact-checks; per-step caps `TAILOR_MAX_TOKENS_*` and
+  `TAILOR_EFFORT_*`); the old `tailor-jd` endpoint is gone. These models reject forced `tool_choice`, so JSON comes from
   structured outputs (`output_config.format`): every field required, `additionalProperties: false` (the API caps a
   schema at 24 optional fields). Thinking is on by default and counts toward `max_tokens`.
 - **Python**: use `python3.12` / `server/.venv`. System python3 is 3.9, too old; never use it.
@@ -59,7 +65,7 @@ Portfolio project deployed to AWS at `resumeiq.jameslittlefield.net` (after the 
 | `docker compose up -d` | local Postgres (user/pass/db: resume_user/resume_pass/resume_builder) |
 | `server/.venv/bin/python server/manage.py migrate` | migrations |
 | `server/.venv/bin/python server/manage.py set_admin <email>` | grant admin (unlimited AI); `--revoke` removes it |
-| `server/.venv/bin/python server/manage.py run_ai_evals [--live]` | list (or, with `--live`, run and score) the AI eval cases; live runs cost money, writes `docs/evals/scorecard.md` |
+| `server/.venv/bin/python server/manage.py run_ai_evals [--live] [--feature tailor-run]` | list (or, with `--live`, run and score) the AI eval cases; live runs cost money, writes `docs/evals/scorecard.md` (`--feature tailor-run` compares the tailoring workflow with the single call and writes `docs/evals/tailoring-scorecard.md`) |
 | `server/.venv/bin/python server/manage.py cleanup_demo` | delete expired demo guests and prune the AI ledger (hourly in prod) |
 | `docker compose --profile prod run --rm app python manage.py migrate --noinput`, then `up --build app` | production-like local run; the prod profile sets `RUN_MIGRATIONS=0`, so migrate first |
 | `npm run screenshots` (in `client/`) | regenerate the landing screenshots of the sample resume |
@@ -89,14 +95,14 @@ run `npm run gen:api` in `client/` and commit the result.
 client/src/
   api/         axios + generated OpenAPI client + TanStack Query hooks (Phase 4)
   components/  shared UI (shadcn-style in components/ui/)
-  features/    auth/ account/ dashboard/ editor/ templates/ ai/ legal/ marketing/
+  features/    auth/ account/ dashboard/ editor/ templates/ ai/ bank/ tailor/ legal/ marketing/
   lib/         utils (cn), zod schemas, print/export
   stores/      zustand (auth/session)
   routes/      React Router config
 client/e2e/   Playwright specs + support (axe, AI mocks) + server/ (e2e settings, DB setup, reset-link helper)
 server/
   config/      settings.py urls.py wsgi.py, env-driven
-  apps/        accounts/ resumes/ ai/ demo/ (Django apps, Phase 2+; demo = guests, Turnstile, caps, cleanup)
+  apps/        accounts/ resumes/ ai/ bank/ demo/ (Django apps, Phase 2+; bank = experience bank; ai/tailor = LangGraph workflow; demo = guests, Turnstile, caps, cleanup)
 docs/DESIGN.md design system (truth)   docs/DEPLOYMENT.md (deploy runbook values)
 .github/       workflows/ci.yml (PR checks + deploy) + codeql.yml + security.yml
 screens/       mockup references (1 editor, 2 tailor-JD modal, 3 dashboard, 4 template, 5 landing+auth)
@@ -158,7 +164,10 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
   directly, or the dollar budget and the per-visitor cap stop being true.
 - **Visitor text reaches Claude only through `service._tagged`**, and every system prompt ends with
   `prompts.UNTRUSTED_INPUT`; every AI answer goes through the output checks in `service.py` (`_one_line`, `_clamp`,
-  `_normalize_tailor`, `_normalize_parsed`) before a view returns it. A new AI feature does both, and gets eval cases.
+  `_normalize_tailor`, `_normalize_parsed`) and, for the tailoring steps, `apps/ai/tailor/calls.py` (`_clean_ids`,
+  `normalize_draft`, `resolve_claim`) before a view returns it. A new AI feature does both, and gets eval cases.
+- **LangSmith/LangChain tracing stays forced off** in `settings.py`; never add `LANGSMITH_*` or `LANGCHAIN_TRACING*`
+  to SSM or the task definitions, since tracing would send resume text to a third party.
 - **`RequestBodyLimitMiddleware` stays in the stack** (1 MiB): DRF reads JSON from the raw stream, so it is the only
   body-size limit the API has.
 - **New account endpoints use `ClosedInDemoModeMixin`** (`apps/demo/closed.py`), so they answer 404 in demo mode.
@@ -251,6 +260,12 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
   validation and server-side tailor normalization, reservation telemetry (tokens, latency, stop reason), the
   `run_ai_evals` suite with prompt-injection cases (`docs/evals/`), Permissions-Policy, one-year HSTS, demo starts 5/h
   and 10/day per IP in production, README architecture and AI engineering sections.
+- ✅ Experience bank and LangGraph tailoring (`1.2.0`): the `apps.bank` experience bank (entries and facts with
+  provenance, fill/replace from a resume, `/bank` page), the tailoring workflow in `apps/ai/tailor/` (LangGraph graph,
+  Postgres checkpoints, SSE `/api/ai/tailor-runs`, per-stretch budget check, 0 of 268 unsupported claims against 33
+  of 84 for the old single call in the eval), the `/resumes/:id/tailor` page replacing the tailor modal, demo guests
+  with a seeded bank, per-guest budget $0.60 and 3 demo starts per IP per day, and the visual walkthrough fixes. PRs
+  #66, #67, #68, #69, #70, #71, #76, #77, #78, #80. Spec/plan: `docs/superpowers/{specs,plans}/2026-12-06-experience-bank-tailoring*`.
 - ⬜ Phase 11 Google OAuth · 12 stretch
 
 Client notes: regenerate the API client with `npm run gen:api` after any backend API change (writes

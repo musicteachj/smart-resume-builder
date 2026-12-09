@@ -23,7 +23,6 @@ from .conftest import make_content
 AI_ROUTES = [
     ("improve-bullet", {"text": "Led a team."}),
     ("generate-summary", {"content": make_content()}),
-    ("tailor-jd", {"content": make_content(), "job_description": "Python"}),
     ("cover-letter", {"content": make_content(), "job_description": "Python"}),
     ("ats-check", {"content": make_content()}),
     ("parse-resume", {"text": "Jordan Rivera, engineer"}),

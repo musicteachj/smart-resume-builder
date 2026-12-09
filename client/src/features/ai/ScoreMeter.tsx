@@ -14,7 +14,19 @@ function band(score: number) {
   return { label: "Needs work", text: "text-destructive", bar: "bg-destructive", Icon: AlertTriangle };
 }
 
-export function ScoreMeter({ score }: { score: number }) {
+const ATS_CAPTION = "ATS fit: under 50 needs work · 50–74 good · 75+ strong. Applying suggestions raises your score.";
+
+/** `caption` replaces the ATS line under the bar, and `label` the bar's accessible name (the tailoring page scores
+ * the match with a posting). */
+export function ScoreMeter({
+  score,
+  caption = ATS_CAPTION,
+  label = "ATS match score",
+}: {
+  score: number;
+  caption?: string;
+  label?: string;
+}) {
   const b = band(score);
   const pct = Math.max(0, Math.min(100, score));
   return (
@@ -35,13 +47,16 @@ export function ScoreMeter({ score }: { score: number }) {
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label={`ATS match score ${pct} of 100: ${b.label}`}
+        aria-label={`${label} ${pct} of 100: ${b.label}`}
       >
-        <div className={cn("h-full rounded-full transition-[width] duration-300", b.bar)} style={{ width: `${pct}%` }} />
+        {/* Full width, scaled from the left: a transform animates without layout (DESIGN.md §5). */}
+        <div
+          // Square ends: the track's rounding clips it, so a scaled fill never shows a squashed end.
+          className={cn("h-full w-full origin-left motion-safe:transition-transform motion-safe:duration-300", b.bar)}
+          style={{ transform: `scaleX(${pct / 100})` }}
+        />
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        ATS fit: under 50 needs work · 50–74 good · 75+ strong. Applying suggestions raises your score.
-      </p>
+      <p className="mt-2 text-xs text-muted-foreground">{caption}</p>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Editorial Ink design tokens — single source of truth is docs/DESIGN.md.
+ * Editorial Ink design tokens: single source of truth is docs/DESIGN.md.
  * Colors reference CSS variables defined in src/index.css (:root / .dark)
  * so components never hardcode hex values.
  */
@@ -40,6 +40,8 @@ export default {
           border: "hsl(var(--input-border) / <alpha-value>)",
         },
         ring: "hsl(var(--ring) / <alpha-value>)",
+        // Fixed dark dialog scrim in both themes (use with /50).
+        scrim: "hsl(var(--scrim) / <alpha-value>)",
         success: {
           DEFAULT: "hsl(var(--success) / <alpha-value>)",
           foreground: "hsl(var(--success-foreground) / <alpha-value>)",
@@ -58,7 +60,7 @@ export default {
         },
       },
       fontFamily: {
-        // App chrome only — the resume document uses font-document (ATS-safe).
+        // App chrome only: the resume document uses font-document (ATS-safe).
         display: ["Newsreader", "Georgia", "serif"],
         sans: ["Inter", "system-ui", "sans-serif"],
         document: ["Georgia", "Times New Roman", "serif"],
@@ -91,6 +93,8 @@ export default {
       },
       animation: {
         "fade-in-up": "fade-in-up 0.4s cubic-bezier(0.16, 1, 0.3, 1) both",
+        // Small surfaces that open on hover or focus (the source popover): within the 150 to 300 ms micro range.
+        "fade-in-up-fast": "fade-in-up 0.2s cubic-bezier(0.16, 1, 0.3, 1) both",
       },
     },
   },

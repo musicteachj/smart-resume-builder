@@ -14,7 +14,7 @@ export function PrivacyPage() {
       title="Privacy Policy"
       intro={
         <p>
-          ResumeIQ is a résumé builder run as a personal portfolio project. This page explains, in
+          ResumeIQ is a resume builder run as a personal portfolio project. This page explains, in
           plain language, what we store, what leaves our servers, and how to delete it. The short
           version: the demo has no accounts, so we never ask for your name, email, or password. We
           send text to an AI provider only when you use an AI feature, and we don&apos;t run ads,
@@ -36,17 +36,32 @@ export function PrivacyPage() {
             tied to your name or email, because the demo doesn&apos;t ask for either.
           </li>
           <li>
-            <strong className="font-semibold">Your résumés:</strong> everything you enter in the
+            <strong className="font-semibold">Your resumes:</strong> everything you enter in the
             demo, including the title, template, font, section order, and any details you type into
-            the résumé.
+            the resume.
           </li>
           <li>
             <strong className="font-semibold">Version history:</strong> saved and automatic
-            snapshots of your résumés, so you can look back and restore an earlier version.
+            snapshots of your resumes, so you can look back and restore an earlier version.
           </li>
           <li>
             <strong className="font-semibold">Cover letters:</strong> the letters you save,
             including the job description you pasted to write them.
+          </li>
+          <li>
+            <strong className="font-semibold">Experience bank:</strong> the roles, projects, skills,
+            education, and facts that tailoring builds resumes from. That includes what was copied
+            from a resume and the answers you give to tailoring questions, each saved with the date,
+            the job, and the question asked.
+          </li>
+          <li>
+            <strong className="font-semibold">Tailoring runs:</strong> for each run, the job
+            description you pasted, the steps it finished, its questions and your answers, and the
+            result (the tailored draft, its match score, and what the fact-check fixed or removed).
+            While a run is going, the workflow also saves its progress (including its drafts and a
+            copy of the bank entries it uses) so it can pause for your answers and pick up again. That
+            saved progress is deleted once the run saves its tailored resume, or when the run is
+            deleted.
           </li>
           <li>
             <strong className="font-semibold">AI usage logs:</strong> for each AI request, which
@@ -73,22 +88,24 @@ export function PrivacyPage() {
             it belongs to.
           </li>
           <li>
-            <strong className="font-semibold">Generate a summary:</strong> your résumé content.
+            <strong className="font-semibold">Generate a summary:</strong> your resume content.
           </li>
           <li>
-            <strong className="font-semibold">Tailor to a job:</strong> your résumé content and the
-            job description you paste.
+            <strong className="font-semibold">Tailor to a job:</strong> the job description you paste,
+            the entries in your experience bank (filled from your resume if the bank is empty), and
+            your answers to its questions, which are saved to your experience bank. Your name and
+            contact details aren&apos;t sent: they are copied into the tailored resume directly.
           </li>
           <li>
-            <strong className="font-semibold">Import a résumé:</strong> the text extracted from your
+            <strong className="font-semibold">Import a resume:</strong> the text extracted from your
             file. Files are converted to text in your browser; the file itself is never uploaded.
           </li>
           <li>
-            <strong className="font-semibold">Write a cover letter:</strong> your résumé content and
+            <strong className="font-semibold">Write a cover letter:</strong> your resume content and
             the job description.
           </li>
           <li>
-            <strong className="font-semibold">ATS health check:</strong> your résumé content.
+            <strong className="font-semibold">ATS health check:</strong> your resume content.
           </li>
         </LegalList>
         <p>
@@ -142,7 +159,7 @@ export function PrivacyPage() {
         <p>
           Like most websites, the server keeps technical logs (for example, the time of a request,
           the address requested, your IP address, and your browser type) to keep the service
-          running and secure. These logs don&apos;t contain your résumé text.
+          running and secure. These logs don&apos;t contain your resume text.
           Short-lived rate-limit counters for starting demos also use your IP address and expire
           within a day.
         </p>
@@ -163,7 +180,13 @@ export function PrivacyPage() {
         </p>
         <p>
           Ending your demo (Sign out and end demo) deletes it from the app right away. Deleting a
-          résumé also deletes its version history and its cover letters.
+          resume also deletes its version history and its cover letters, but not your experience bank
+          or your tailoring runs.
+        </p>
+        <p>
+          You can delete bank entries on the Experience bank page. On the tailoring page, Start over
+          deletes the run on screen (the tailored resume it saved stays). Ending your demo, or the
+          automatic removal after 24 hours, deletes all your tailoring runs and your experience bank.
         </p>
       </LegalSection>
 

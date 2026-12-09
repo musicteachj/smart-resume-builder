@@ -5,10 +5,9 @@
  * AI resume builder: resumes, auth, and Claude-assisted content.
  * OpenAPI spec version: 1.0.0
  */
-import type { ResumeContent } from './resumeContent';
+import type { TailorCited } from './tailorCited';
 
-export interface TailorJDRequest {
-  content: ResumeContent;
-  /** @maxLength 8000 */
-  job_description: string;
+export interface TailorDraftRole {
+  entry_id: string;
+  bullets: TailorCited[];
 }

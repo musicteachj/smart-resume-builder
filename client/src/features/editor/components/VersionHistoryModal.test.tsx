@@ -113,7 +113,7 @@ describe("VersionHistoryModal", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Delete one first.");
   });
 
-  it("restores after confirming: flush, restore, close, then hand the résumé to the editor", async () => {
+  it("restores after confirming: flush, restore, close, then hand the resume to the editor", async () => {
     const restored = { id: "r1", title: "PM" };
     h.restore.mockResolvedValue(restored);
     const { session, onClose } = renderModal();

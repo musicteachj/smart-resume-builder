@@ -206,3 +206,40 @@ def test_negative_amounts_are_rejected(at):
     r = ledger.reserve(amount_micros=1, **DAY)
     with pytest.raises(ValueError):
         ledger.settle(r, -1, how="usage")
+
+
+# --- preflight: reads only ----------------------------------------------------
+
+
+def test_preflight_off(at, settings):
+    settings.AI_MONTHLY_BUDGET_USD = Decimal("0")
+    at(datetime(2026, 11, 1, 12, tzinfo=UTC))
+    assert ledger.preflight(amount_micros=1, visitor_id=None) == "off"
+
+
+def test_preflight_daily(at):
+    at(datetime(2026, 11, 1, 12, tzinfo=UTC))  # room is $1.00 today
+    assert ledger.preflight(amount_micros=1_000_001, visitor_id=None) == "daily"
+    assert ledger.preflight(amount_micros=1_000_000, visitor_id=None) is None
+
+
+def test_preflight_visitor(at, guest, settings):
+    settings.AI_VISITOR_BUDGET_USD = Decimal("0.15")
+    at(datetime(2026, 11, 1, 12, tzinfo=UTC))
+    guest.demo_ai_spent_micros = 100_000
+    guest.save(update_fields=["demo_ai_spent_micros"])
+    assert ledger.preflight(amount_micros=50_001, visitor_id=guest.pk) == "visitor"
+    assert ledger.preflight(amount_micros=50_000, visitor_id=guest.pk) is None
+
+
+def test_preflight_none_when_room_and_reserves_nothing(at, guest):
+    at(datetime(2026, 11, 1, 12, tzinfo=UTC))
+    assert ledger.preflight(amount_micros=10_000, visitor_id=guest.pk) is None
+    assert not AIBudgetDay.objects.exists() and not AIReservation.objects.exists()
+    guest.refresh_from_db()
+    assert guest.demo_ai_spent_micros == 0
+
+
+def test_preflight_rejects_a_negative_amount():
+    with pytest.raises(ValueError):
+        ledger.preflight(amount_micros=-1, visitor_id=None)

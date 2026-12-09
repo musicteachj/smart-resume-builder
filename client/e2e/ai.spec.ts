@@ -1,10 +1,9 @@
 import type { Page } from "@playwright/test";
 
-import type { TailorJDResponse } from "../src/api/generated/model";
-import { AI_USAGE, GENERATED_SUMMARY } from "./support/aiMocks";
+import { GENERATED_SUMMARY, TAILORABLE_CONTENT, tailorMock } from "./support/aiMocks";
 import { createResumeViaApi, expect, expectAccessible, test } from "./support/fixtures";
 
-/** The live preview is the résumé document (light in both themes); see editor.spec.ts. */
+/** The live preview is the resume document (light in both themes); see editor.spec.ts. */
 const PREVIEW = '[aria-label="Resume preview"]';
 const JD = "Platform engineer: Kubernetes, GraphQL, observability, and on-call ownership of payments.";
 
@@ -14,36 +13,38 @@ async function openAiItem(page: Page, item: string) {
 }
 
 test.describe("AI tools (mocked)", () => {
-  // Each score band gets a contrast pass in both themes: the band color is the label's text color.
+  // Each score band gets a contrast pass in both themes: the band color is the label's text color. The band is the
+  // match score the tailoring page shows on a finished run.
   for (const [score, label] of [
     [42, "Needs work"],
     [68, "Good"],
     [91, "Strong"],
   ] as const) {
     test(`score meter, ${label.toLowerCase()} band (${score})`, async ({ page, user }) => {
-      await page.route("**/api/ai/tailor-jd", (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify({
-            match_score: score,
-            missing_keywords: ["Kubernetes"],
-            suggestions: [],
-            ai_usage: AI_USAGE,
-          } satisfies TailorJDResponse),
-        }),
-      );
-      const resume = await createResumeViaApi(page, user);
-      await page.goto(`/resumes/${resume.id}`);
-      await openAiItem(page, "Tailor to job description");
-      const dialog = page.getByRole("dialog");
-      await dialog.getByRole("textbox", { name: "Job description" }).fill(JD);
-      await dialog.getByRole("button", { name: "Analyze match" }).click();
+      tailorMock(page).score = score;
+      // A resume whose bank holds the entries the mocked result cites.
+      const resume = await createResumeViaApi(page, user, "Software Engineer", TAILORABLE_CONTENT);
+      // The real start copies the resume into an empty bank first; the mock stream leaves that to the test.
+      const fill = await page.request.post("/api/bank/fill-from-resume", {
+        headers: { Authorization: `Bearer ${user.access}` },
+        data: { resume_id: resume.id },
+      });
+      expect(fill.status(), await fill.text()).toBe(201);
+
+      await page.goto(`/resumes/${resume.id}/tailor`);
+      await page.getByRole("textbox", { name: "Job posting" }).fill(JD);
+      await page.getByRole("button", { name: "Start tailoring" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Two questions before writing" })).toBeVisible();
+      await page.getByRole("region", { name: /Have you used it/ }).locator("label", { hasText: "No, I haven't" }).click();
+      await page.getByRole("region", { name: /How much faster/ }).locator("label", { hasText: "I don't know it" }).click();
+      await page.getByRole("button", { name: "Continue tailoring" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Your tailored resume" })).toBeVisible();
+
       // Never color alone: the band is also a word, and the meter says it to screen readers.
-      await expect(dialog.getByText(label, { exact: true })).toBeVisible();
-      await expect(dialog.getByRole("progressbar")).toHaveAccessibleName(
-        `ATS match score ${score} of 100: ${label}`,
-      );
-      await expectAccessible(page, { exclude: [PREVIEW] });
+      const rail = page.getByRole("complementary", { name: "Tailoring steps" });
+      await expect(rail.getByText(label, { exact: true })).toBeVisible();
+      await expect(rail.getByRole("progressbar")).toHaveAccessibleName(`Match with the posting ${score} of 100: ${label}`);
+      await expectAccessible(page);
     });
   }
 

@@ -154,6 +154,40 @@ def reserve(*, amount_micros: int, feature: str, model: str, visitor_id: int | N
     return Reservation(row.id, today, amount_micros, visitor_id)
 
 
+def preflight(*, amount_micros: int, visitor_id: int | None) -> str | None:
+    """Whether a whole stretch of calls (its worst case, `amount_micros`) fits, without reserving anything.
+
+    Returns the refusal scope ("off", "visitor", "daily") or None. Checked in `reserve`'s order, but
+    stricter on purpose: the guest's spend plus the whole stretch must fit under their cap, where
+    `reserve` only needs room for the next call to start. A run must not strand a visitor halfway
+    after they have answered questions. Reads only: no rows are created or locked.
+    """
+    if amount_micros < 0:
+        raise ValueError("amount_micros must not be negative")
+    if live_ai_off():
+        return "off"
+    if visitor_id is not None and not visitor_fits(amount_micros=amount_micros, visitor_id=visitor_id):
+        return "visitor"
+    if room_today_micros() < amount_micros:
+        return "daily"
+    return None
+
+
+def visitor_fits(*, amount_micros: int, visitor_id: int, settled_only: bool = False) -> bool:
+    """Whether the guest's spend plus `amount_micros` stays within their cap: `preflight`'s visitor check. Reads only.
+    A user row that is gone counts as fitting, as `preflight` always treated it. With `settled_only`, the guest's own
+    calls still in flight are left out of the spend (as `_settling_could_free_room` does), to tell "wait for them"
+    from "used up"."""
+    spent = User.objects.filter(pk=visitor_id).values_list("demo_ai_spent_micros", flat=True).first()
+    if spent is None:
+        return True
+    if settled_only:
+        spent -= AIReservation.objects.filter(visitor_id=visitor_id, settled_at__isnull=True).aggregate(
+            total=Sum("amount_micros")
+        )["total"] or 0
+    return spent + amount_micros <= usd_to_micros(settings.AI_VISITOR_BUDGET_USD)
+
+
 def settle(reservation: Reservation, actual_micros: int, *, how: SettledHow, telemetry: dict | None = None) -> bool:
     """Replace the reservation with what the call cost. True if this call settled it, False if it
     was already settled (a second settle does nothing). `telemetry` sets the reservation's

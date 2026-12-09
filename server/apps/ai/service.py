@@ -162,16 +162,21 @@ def _settle(reservation, actual_micros: int, how: str, telemetry: dict) -> None:
         logger.error("AI ledger settle failed: reservation=%s how=%s", reservation.id, how, exc_info=True)
 
 
-def _call(client, *, model: str, effort: str, feature: str, visitor_id: int | None, **kwargs):
+def _call(
+    client, *, model: str, effort: str, feature: str, visitor_id: int | None, fallback: bool = True, **kwargs
+):
     """Reserve the worst case, send one Messages request, settle from real usage, check how it ended.
 
     Raises AIBudgetRefusedError (nothing sent) if the ledger refuses, AIRefusedError on a refusal and
     AIServiceError on any upstream error or a reply cut off at `max_tokens` (partial JSON or a
     half-sentence is never returned). No transaction is open while the model call runs.
+
+    `fallback=False` turns the server-side fallback off for this call whatever the setting says, so only
+    one attempt is reserved and sent.
     """
     params = {"model": model, "output_config": {"effort": effort, **kwargs.pop("output_config", {})}, **kwargs}
     max_tokens = params["max_tokens"]
-    fallback = _FALLBACKS.get(model) if settings.AI_SERVER_SIDE_FALLBACK else None
+    fallback = _FALLBACKS.get(model) if fallback and settings.AI_SERVER_SIDE_FALLBACK else None
     attempts = [Attempt(model, max_tokens)] + ([Attempt(fallback, max_tokens)] if fallback else [])
     bound = input_token_bound(
         system=params.get("system", ""), messages=params["messages"], output_config=params["output_config"]
@@ -261,7 +266,12 @@ def _json_format(schema: dict) -> dict:
 # technical), the named and numeric HTML entities, and zero-width characters, which are removed first. This is
 # a second layer behind the system-prompt rule, not a parser: the evals measure the two together.
 
-_INPUT_TAGS = ("resume", "job_description", "bullet", "target_role", "resume_text")
+# The last three carry the tailoring workflow's input: the person's experience bank, a draft to check or score, and
+# the notes a rewrite must respect (apps/ai/tailor/calls.py).
+_INPUT_TAGS = (
+    "resume", "job_description", "bullet", "target_role", "resume_text",
+    "experience_bank", "draft", "revision_notes",
+)
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _OPENERS = r"<|\uff1c|\ufe64|\u3008|\u2329|\u27e8|&lt;|&#0*60;|&#x0*3c;"
 _INPUT_TAG_RE = re.compile(r"(?:%s)(?=\s*/?\s*(?:%s)\b)" % (_OPENERS, "|".join(_INPUT_TAGS)), re.IGNORECASE)
@@ -658,7 +668,7 @@ def ats_health_check(content: dict, *, visitor_id: int | None = None) -> dict:
 # --- import / parse ---------------------------------------------------------
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")  # YYYY-MM — must match the resume serializer
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")  # YYYY-MM: must match the resume serializer
 _YM_RE = re.compile(r"^(\d{4})-(\d{1,2})$")
 
 

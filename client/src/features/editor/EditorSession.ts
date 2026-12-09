@@ -10,7 +10,7 @@ export interface EditorSession {
   resumeId: string;
   /** Save any pending edit now; resolves true when nothing is left unsaved. */
   flush: () => Promise<boolean>;
-  /** A restore replaced the résumé on the server: show it in the editor. */
+  /** A restore replaced the resume on the server: show it in the editor. */
   onRestored: (resume: Resume) => void;
 }
 

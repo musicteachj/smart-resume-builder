@@ -7,7 +7,7 @@
  */
 
 /**
- * Lightweight representation for the dashboard list — omits the heavy
+ * Lightweight representation for the dashboard list: omits the heavy
  * `content` blob, exposing only what resume cards render (incl. skills for
  * the chips).
  */

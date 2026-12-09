@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * The ResumeIQ mark: a résumé page with a four-point spark (Claude Design, `docs/design/logo/`).
+ * The ResumeIQ mark: a resume page with a four-point spark (Claude Design, `docs/design/logo/`).
  * Geometry is `resumeiq-mark.svg`'s, unchanged; drawn inline in `currentColor` so it follows the
  * theme ink and is there on first paint. Decorative: the wordmark beside it is the accessible name.
  */

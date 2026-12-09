@@ -1,7 +1,8 @@
 # Idea: an experience bank with gap questions
 
-Status: **ideas only, nothing decided.** Brainstormed on 2026-11-15. This note records the ideas so
-they aren't lost; a real design comes later.
+Status: **superseded by the approved design** `docs/superpowers/specs/2026-12-06-experience-bank-tailoring-design.md`
+(2026-12-06). Brainstormed on 2026-11-15. This note records the original ideas so
+they aren't lost.
 
 ## Why
 

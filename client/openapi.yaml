@@ -149,26 +149,88 @@ paths:
               schema:
                 $ref: '#/components/schemas/ParseResumeResponse'
           description: ''
-  /api/ai/tailor-jd:
+  /api/ai/tailor-runs:
     post:
-      operationId: tailor_jd
-      description: |-
-        Base for AI endpoints: auth required + a per-user burst throttle (complements
-        the per-user daily/monthly quota in usage.py).
+      operationId: tailor_run_start
+      description: Start a tailoring run on the experience bank (filled from the résumé
+        when empty) and stream it to its first pause or its end. Counts as one AI
+        use. A refusal before the stream opens is a JSON error.
       tags:
       - ai
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TailorJDRequest'
+              $ref: '#/components/schemas/TailorRunStart'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/TailorJDRequest'
+              $ref: '#/components/schemas/TailorRunStart'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/TailorJDRequest'
+              $ref: '#/components/schemas/TailorRunStart'
         required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/TailorStreamEvent'
+          description: 'A text/event-stream of Server-Sent Events, each `event: <name>`
+            and one `data:` line of JSON: `run` {run_id} (first, on a start), `step`
+            {step, summary}, `questions` {questions} (the run pauses), `result` {result,
+            result_resume_id}, `error` {code, detail}, and a `: heartbeat` comment
+            every 10 s while a step runs. The schema is one event as {event, data},
+            for the client''s parser. Read the stream with fetch: the generated call
+            buffers the whole body.'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: A validation error, a guest cap (`demo_limit`), or `nothing_to_tailor`.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`session_ended`: the account was removed (a demo guest that
+            ended or expired).'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`run_busy`: another of your runs is streaming.'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorLimitError'
+          description: A throttle or budget refusal ({code, detail}), or an account
+            over its AI count ({detail, scope, ai_usage}).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
+  /api/ai/tailor-runs/{run_id}:
+    get:
+      operationId: tailor_run_retrieve
+      description: A tailoring run's status, steps, pending questions, and result.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
       security:
       - jwtAuth: []
       responses:
@@ -176,8 +238,176 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TailorJDResponse'
+                $ref: '#/components/schemas/TailorRun'
           description: ''
+        '404':
+          description: No such run of yours.
+    delete:
+      operationId: tailor_run_destroy
+      description: Delete a tailoring run that is not running. The tailored resume
+        it saved stays.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '404':
+          description: No such run of yours.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`run_busy`: the run is streaming.'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`rate_limited`: too many writes in a short time (the per-user
+            `writes` throttle).'
+  /api/ai/tailor-runs/{run_id}/answers:
+    post:
+      operationId: tailor_run_answers
+      description: Answer every question the run is waiting on (a declined one included),
+        save the answers to the bank, and stream the run to its next pause or its
+        end. Not counted as an AI use.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TailorAnswers'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TailorAnswers'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TailorAnswers'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/TailorStreamEvent'
+          description: 'A text/event-stream of Server-Sent Events, each `event: <name>`
+            and one `data:` line of JSON: `run` {run_id} (first, on a start), `step`
+            {step, summary}, `questions` {questions} (the run pauses), `result` {result,
+            result_resume_id}, `error` {code, detail}, and a `: heartbeat` comment
+            every 10 s while a step runs. The schema is one event as {event, data},
+            for the client''s parser. Read the stream with fetch: the generated call
+            buffers the whole body.'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: A validation error, a guest cap (`demo_limit`), or `nothing_to_tailor`.
+        '404':
+          description: No such run of yours.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`run_busy`, `run_not_paused`, `questions_changed`, or `run_failed`.'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`ai_rate_limited`, `ai_visitor_used`, `ai_run_too_large` (this
+            run''s worst case is larger than what''s left of the guest''s allowance),
+            or `ai_busy`.'
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
+  /api/ai/tailor-runs/{run_id}/continue:
+    post:
+      operationId: tailor_run_continue
+      description: Pick a run up again after a dropped stream, a budget refusal, or
+        a failed step, and stream it to its next pause or its end. A run waiting for
+        answers streams its questions; a finished run, its result. Not counted as
+        an AI use.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/TailorStreamEvent'
+          description: 'A text/event-stream of Server-Sent Events, each `event: <name>`
+            and one `data:` line of JSON: `run` {run_id} (first, on a start), `step`
+            {step, summary}, `questions` {questions} (the run pauses), `result` {result,
+            result_resume_id}, `error` {code, detail}, and a `: heartbeat` comment
+            every 10 s while a step runs. The schema is one event as {event, data},
+            for the client''s parser. Read the stream with fetch: the generated call
+            buffers the whole body.'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`nothing_to_tailor`: a run that never started, with an empty
+            bank.'
+        '404':
+          description: No such run of yours.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`run_busy`, `run_not_paused`, `questions_changed`, or `run_failed`.'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`ai_rate_limited`, `ai_visitor_used`, `ai_run_too_large` (this
+            run''s worst case is larger than what''s left of the guest''s allowance),
+            or `ai_busy`.'
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailorError'
+          description: '`ai_off` or `ai_daily_used` (the budget), or `tailor_busy`:
+            every tailoring stream slot of the server is taken (with Retry-After).'
   /api/auth/delete-account:
     post:
       operationId: delete_account
@@ -352,6 +582,195 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
+          description: ''
+  /api/bank/entries:
+    get:
+      operationId: bank_entries_list
+      description: The authenticated user's experience bank, scoped to request.user
+        (cross-user access is 404).
+      tags:
+      - bank
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BankEntry'
+          description: ''
+    post:
+      operationId: bank_entries_create
+      description: The authenticated user's experience bank, scoped to request.user
+        (cross-user access is 404).
+      tags:
+      - bank
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankEntry'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BankEntry'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BankEntry'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankEntry'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankError'
+          description: ''
+  /api/bank/entries/{id}:
+    get:
+      operationId: bank_entries_retrieve
+      description: The authenticated user's experience bank, scoped to request.user
+        (cross-user access is 404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - bank
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankEntry'
+          description: ''
+    patch:
+      operationId: bank_entries_partial_update
+      description: The authenticated user's experience bank, scoped to request.user
+        (cross-user access is 404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - bank
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBankEntry'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedBankEntry'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedBankEntry'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankEntry'
+          description: ''
+    delete:
+      operationId: bank_entries_destroy
+      description: The authenticated user's experience bank, scoped to request.user
+        (cross-user access is 404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - bank
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/bank/fill-from-resume:
+    post:
+      operationId: bank_fill_from_resume
+      description: Copy a resume into an empty bank (no AI).
+      tags:
+      - bank
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BankEntry'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankError'
+          description: ''
+  /api/bank/replace-from-resume:
+    post:
+      operationId: bank_replace_from_resume
+      description: Delete every bank entry, then copy a resume in (one transaction).
+      tags:
+      - bank
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResumeId'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BankEntry'
           description: ''
   /api/cover-letters/:
     get:
@@ -702,7 +1121,7 @@ paths:
       operationId: list_resumes
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       tags:
       - resumes
@@ -721,7 +1140,7 @@ paths:
       operationId: create_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       tags:
       - resumes
@@ -751,7 +1170,7 @@ paths:
       operationId: get_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -776,7 +1195,7 @@ paths:
       operationId: update_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -813,7 +1232,7 @@ paths:
       operationId: patch_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -849,7 +1268,7 @@ paths:
       operationId: delete_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -871,7 +1290,7 @@ paths:
       operationId: duplicate_resume
       description: |-
         CRUD for the authenticated user's resumes, plus a duplicate action.
-        All queries are scoped to request.user — a user can never see or touch
+        All queries are scoped to request.user: a user can never see or touch
         another user's resume (returns 404).
       parameters:
       - in: path
@@ -967,6 +1386,118 @@ components:
       required:
       - access
       - user
+    BankEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          $ref: '#/components/schemas/BankEntryKindEnum'
+        title:
+          type: string
+          maxLength: 120
+        organization:
+          type: string
+          maxLength: 120
+        location:
+          type: string
+          maxLength: 120
+        start_date:
+          type: string
+        end_date:
+          type: string
+        bullets:
+          type: array
+          items:
+            type: string
+            maxLength: 500
+          maxItems: 12
+        tags:
+          type: array
+          items:
+            type: string
+            maxLength: 50
+          maxItems: 20
+        detail:
+          type: string
+          maxLength: 1000
+        parent:
+          type: string
+          format: uuid
+          nullable: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/BankEntrySourceEnum'
+          readOnly: true
+        source_note:
+          type: string
+          readOnly: true
+        source_resume:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        seed_key:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - kind
+      - seed_key
+      - source
+      - source_note
+      - source_resume
+      - title
+      - updated_at
+    BankEntryKindEnum:
+      enum:
+      - role
+      - project
+      - skill
+      - education
+      - fact
+      type: string
+      description: |-
+        * `role` - Role
+        * `project` - Project
+        * `skill` - Skill
+        * `education` - Education
+        * `fact` - Fact
+    BankEntrySourceEnum:
+      enum:
+      - resume
+      - import
+      - answer
+      - edited
+      - seed
+      type: string
+      description: |-
+        * `resume` - Copied from a resume
+        * `import` - Imported
+        * `answer` - Answered a question
+        * `edited` - Edited by hand
+        * `seed` - Demo seed
+    BankError:
+      type: object
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
+      required:
+      - code
+      - detail
     CoverLetter:
       type: object
       description: A saved cover letter attached to one of the caller's résumés.
@@ -1039,6 +1570,8 @@ components:
           type: boolean
         turnstile_site_key:
           type: string
+        sample_job_posting:
+          type: string
         ai_available:
           type: boolean
         ai_reason:
@@ -1050,6 +1583,7 @@ components:
       - ai_reason
       - demo_mode
       - guest_start_available
+      - sample_job_posting
       - turnstile_site_key
     DetailResponse:
       type: object
@@ -1199,6 +1733,70 @@ components:
           format: email
       required:
       - email
+    PatchedBankEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          $ref: '#/components/schemas/BankEntryKindEnum'
+        title:
+          type: string
+          maxLength: 120
+        organization:
+          type: string
+          maxLength: 120
+        location:
+          type: string
+          maxLength: 120
+        start_date:
+          type: string
+        end_date:
+          type: string
+        bullets:
+          type: array
+          items:
+            type: string
+            maxLength: 500
+          maxItems: 12
+        tags:
+          type: array
+          items:
+            type: string
+            maxLength: 50
+          maxItems: 20
+        detail:
+          type: string
+          maxLength: 1000
+        parent:
+          type: string
+          format: uuid
+          nullable: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/BankEntrySourceEnum'
+          readOnly: true
+        source_note:
+          type: string
+          readOnly: true
+        source_resume:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        seed_key:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
     PatchedCoverLetter:
       type: object
       description: A saved cover letter attached to one of the caller's résumés.
@@ -1439,10 +2037,18 @@ components:
       - personalInfo
       - skills
       - workExperience
+    ResumeId:
+      type: object
+      properties:
+        resume_id:
+          type: string
+          format: uuid
+      required:
+      - resume_id
     ResumeList:
       type: object
       description: |-
-        Lightweight representation for the dashboard list — omits the heavy
+        Lightweight representation for the dashboard list: omits the heavy
         `content` blob, exposing only what resume cards render (incl. skills for
         the chips).
       properties:
@@ -1617,55 +2223,452 @@ components:
         * `education` - education
         * `skills` - skills
         * `projects` - projects
-    TailorJDRequest:
+    TailorAnswer:
       type: object
       properties:
-        content:
-          $ref: '#/components/schemas/ResumeContent'
-        job_description:
+        question_id:
           type: string
-          maxLength: 8000
+          maxLength: 64
+        has_experience:
+          type: boolean
+        text:
+          type: string
+          default: ''
+          description: The answer, 1 to 500 characters when has_experience is true;
+            ignored otherwise.
+          maxLength: 500
       required:
-      - content
-      - job_description
-    TailorJDResponse:
+      - has_experience
+      - question_id
+    TailorAnswers:
       type: object
       properties:
-        match_score:
-          type: integer
-        missing_keywords:
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorAnswer'
+          description: One answer per question shown, a declined one included.
+      required:
+      - answers
+    TailorCited:
+      type: object
+      properties:
+        text:
+          type: string
+        entry_ids:
           type: array
           items:
             type: string
-        suggestions:
+      required:
+      - entry_ids
+      - text
+    TailorDraft:
+      type: object
+      properties:
+        summary:
+          type: string
+        roles:
           type: array
           items:
-            $ref: '#/components/schemas/TailorSuggestion'
+            $ref: '#/components/schemas/TailorDraftRole'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorCited'
+      required:
+      - roles
+      - skills
+      - summary
+    TailorDraftRole:
+      type: object
+      properties:
+        entry_id:
+          type: string
+        bullets:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorCited'
+      required:
+      - bullets
+      - entry_id
+    TailorError:
+      type: object
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
+      required:
+      - code
+      - detail
+    TailorErrorEvent:
+      type: object
+      properties:
+        event:
+          $ref: '#/components/schemas/TailorErrorEventName'
+        data:
+          $ref: '#/components/schemas/TailorError'
+      required:
+      - data
+      - event
+    TailorErrorEventName:
+      enum:
+      - error
+      type: string
+      description: '* `error` - error'
+    TailorFinding:
+      type: object
+      properties:
+        claim:
+          type: string
+        problem:
+          $ref: '#/components/schemas/TailorFindingProblemEnum'
+        entry_id:
+          type: string
+          nullable: true
+        question:
+          type: string
+          nullable: true
+        question_id:
+          type: string
+          nullable: true
+        topic:
+          type: string
+          nullable: true
+        declined:
+          type: boolean
+          default: false
+      required:
+      - claim
+      - entry_id
+      - problem
+      - question
+      - question_id
+      - topic
+    TailorFindingProblemEnum:
+      enum:
+      - untraceable
+      - conflict
+      type: string
+      description: |-
+        * `untraceable` - untraceable
+        * `conflict` - conflict
+    TailorFixed:
+      type: object
+      properties:
+        claim:
+          type: string
+          description: The claim as the fact-check flagged it, before the answer.
+        question:
+          type: string
+          description: The question the person answered.
+        question_id:
+          type: string
+        topic:
+          type: string
+      required:
+      - claim
+      - question
+      - question_id
+      - topic
+    TailorLimitError:
+      oneOf:
+      - $ref: '#/components/schemas/TailorError'
+      - $ref: '#/components/schemas/TailorUsageLimit'
+    TailorQuestion:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/TailorQuestionKindEnum'
+        topic:
+          type: string
+        entry_id:
+          type: string
+          nullable: true
+        text:
+          type: string
+        suggested_answer:
+          type: string
+          nullable: true
+          description: The demo's hand-written sample answer (guests only); null otherwise.
+      required:
+      - entry_id
+      - id
+      - kind
+      - suggested_answer
+      - text
+      - topic
+    TailorQuestionKindEnum:
+      enum:
+      - gap
+      - number
+      - conflict
+      type: string
+      description: |-
+        * `gap` - gap
+        * `number` - number
+        * `conflict` - conflict
+    TailorQuestionsEvent:
+      type: object
+      properties:
+        event:
+          $ref: '#/components/schemas/TailorQuestionsEventName'
+        data:
+          $ref: '#/components/schemas/TailorQuestionsEventData'
+      required:
+      - data
+      - event
+    TailorQuestionsEventData:
+      type: object
+      properties:
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorQuestion'
+      required:
+      - questions
+    TailorQuestionsEventName:
+      enum:
+      - questions
+      type: string
+      description: '* `questions` - questions'
+    TailorResult:
+      type: object
+      properties:
+        draft:
+          $ref: '#/components/schemas/TailorDraft'
+        removed:
+          type: array
+          items:
+            type: string
+          description: 'Claims removed: no entry supports them.'
+        match_score:
+          type: integer
+          nullable: true
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorFinding'
+        fixed:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorFixed'
+          description: Conflicts the person settled by answering a question (not declined),
+            every pause of the run. A claim that is also in `removed` was taken out
+            after all.
+        score_before_removal:
+          type: boolean
+          default: false
+          description: True when the score was given to a draft that still had the
+            removed claims.
+      required:
+      - draft
+      - findings
+      - match_score
+      - removed
+    TailorResultEvent:
+      type: object
+      properties:
+        event:
+          $ref: '#/components/schemas/TailorResultEventName'
+        data:
+          $ref: '#/components/schemas/TailorResultEventData'
+      required:
+      - data
+      - event
+    TailorResultEventData:
+      type: object
+      properties:
+        result:
+          allOf:
+          - $ref: '#/components/schemas/TailorResult'
+          nullable: true
+        result_resume_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - result
+      - result_resume_id
+    TailorResultEventName:
+      enum:
+      - result
+      type: string
+      description: '* `result` - result'
+    TailorRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TailorRunStatusEnum'
+        job_title:
+          type: string
+        job_description:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        source_resume_id:
+          type: string
+          format: uuid
+          nullable: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorStep'
+        pending_questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorQuestion'
+        result:
+          allOf:
+          - $ref: '#/components/schemas/TailorResult'
+          nullable: true
+        result_resume_id:
+          type: string
+          format: uuid
+          nullable: true
+        live:
+          type: boolean
+          description: 'True while a stream holds the run (an unexpired lease): a
+            step is still running on the server, so continue and delete would answer
+            409 `run_busy`. Poll until it is false.'
+      required:
+      - created_at
+      - id
+      - job_description
+      - job_title
+      - live
+      - pending_questions
+      - result
+      - result_resume_id
+      - source_resume_id
+      - status
+      - steps
+    TailorRunEvent:
+      type: object
+      properties:
+        event:
+          $ref: '#/components/schemas/TailorRunEventName'
+        data:
+          $ref: '#/components/schemas/TailorRunEventData'
+      required:
+      - data
+      - event
+    TailorRunEventData:
+      type: object
+      properties:
+        run_id:
+          type: string
+          format: uuid
+      required:
+      - run_id
+    TailorRunEventName:
+      enum:
+      - run
+      type: string
+      description: '* `run` - run'
+    TailorRunStart:
+      type: object
+      properties:
+        resume_id:
+          type: string
+          format: uuid
+          description: 'The résumé to tailor: its bank fills an empty bank, and its
+            personal info, education, and projects are copied into the result.'
+        job_description:
+          type: string
+          description: The job posting, 1 to 8000 characters.
+          maxLength: 8000
+      required:
+      - job_description
+      - resume_id
+    TailorRunStatusEnum:
+      enum:
+      - running
+      - paused
+      - done
+      - failed
+      type: string
+      description: |-
+        * `running` - Running
+        * `paused` - Waiting for answers
+        * `done` - Done
+        * `failed` - Failed
+    TailorStep:
+      type: object
+      properties:
+        step:
+          type: string
+        summary:
+          type: string
+        at:
+          type: string
+          description: When the step finished (ISO 8601).
+      required:
+      - at
+      - step
+      - summary
+    TailorStepEvent:
+      type: object
+      properties:
+        event:
+          $ref: '#/components/schemas/TailorStepEventName'
+        data:
+          $ref: '#/components/schemas/TailorStepEventData'
+      required:
+      - data
+      - event
+    TailorStepEventData:
+      type: object
+      properties:
+        step:
+          type: string
+        summary:
+          type: string
+      required:
+      - step
+      - summary
+    TailorStepEventName:
+      enum:
+      - step
+      type: string
+      description: '* `step` - step'
+    TailorStreamEvent:
+      oneOf:
+      - $ref: '#/components/schemas/TailorRunEvent'
+      - $ref: '#/components/schemas/TailorStepEvent'
+      - $ref: '#/components/schemas/TailorQuestionsEvent'
+      - $ref: '#/components/schemas/TailorResultEvent'
+      - $ref: '#/components/schemas/TailorErrorEvent'
+      discriminator:
+        propertyName: event
+        mapping:
+          run: '#/components/schemas/TailorRunEvent'
+          step: '#/components/schemas/TailorStepEvent'
+          questions: '#/components/schemas/TailorQuestionsEvent'
+          result: '#/components/schemas/TailorResultEvent'
+          error: '#/components/schemas/TailorErrorEvent'
+    TailorUsageLimit:
+      type: object
+      description: '`_gate`''s 429 for an account over its daily or monthly count
+        (the shape every AI endpoint uses).'
+      properties:
+        detail:
+          type: string
+        scope:
+          type: string
+          description: '"daily" or "monthly".'
         ai_usage:
           $ref: '#/components/schemas/AIUsage'
       required:
       - ai_usage
-      - match_score
-      - missing_keywords
-      - suggestions
-    TailorSuggestion:
-      type: object
-      properties:
-        bullet_id:
-          type: string
-        current:
-          type: string
-        suggested:
-          type: string
-        adds:
-          type: array
-          items:
-            type: string
-      required:
-      - adds
-      - bullet_id
-      - current
-      - suggested
+      - detail
+      - scope
     TokenRefreshResponse:
       type: object
       properties:

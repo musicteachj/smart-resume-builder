@@ -43,7 +43,7 @@ export function Modal({
   return (
     <D.Root open={open} onOpenChange={requestOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-modal bg-foreground/50 backdrop-blur-[1px]" />
+        <D.Overlay className="fixed inset-0 z-modal bg-scrim/50 backdrop-blur-[1px]" />
         <D.Content
           {...returnFocus}
           // No description: tell Radix not to point aria-describedby at one that doesn't exist.

@@ -2,7 +2,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { Brand } from "@/components/layout/Brand";
-import { FooterLinks } from "@/components/layout/FooterLinks";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { Button } from "@/components/ui/Button";
 import { MAIN_CONTENT_ID } from "@/components/layout/SkipLink";
 import { DemoNotices } from "@/features/demo/DemoNotices";
@@ -14,7 +14,7 @@ import { useAuthStore } from "@/stores/auth";
 
 const BENEFITS: [string, string][] = [
   ["AI that sharpens, not pads.", "Rewrite any bullet for impact and metrics in one click."],
-  ["Tailored to the job.", "Match your resume to a description and see your ATS score."],
+  ["Tailored to the job.", "Build a version for the job from your experience bank, with a source for every claim."],
   ["Always export-ready.", "Clean, parser-safe PDFs that look right every time."],
 ];
 
@@ -106,10 +106,7 @@ export function LandingPage() {
         )}
       </main>
 
-      <footer className="mx-auto flex w-full max-w-6xl items-center justify-between border-t border-border px-6 py-5 text-sm text-muted-foreground">
-        <span>© 2026 ResumeIQ</span>
-        <FooterLinks />
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

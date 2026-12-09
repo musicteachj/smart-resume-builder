@@ -26,6 +26,7 @@ from apps.resumes.models import Resume
 from . import turnstile
 from .messages import start_refusal
 from .sample import SAMPLE_CONTENT, SAMPLE_TITLE
+from .sample_tailoring import SAMPLE_JOB_POSTING, seed_bank
 from .serializers import DemoStatusSerializer, GuestStartRequestSerializer, GuestStartResponseSerializer
 from .throttles import DemoStartDayThrottle, DemoStartHourThrottle
 
@@ -52,6 +53,7 @@ def _status() -> dict:
     return {
         "demo_mode": settings.DEMO_MODE,
         "turnstile_site_key": settings.TURNSTILE_SITE_KEY,
+        "sample_job_posting": SAMPLE_JOB_POSTING,
         "ai_available": ai_reason == "ok",
         "ai_reason": ai_reason,
         "guest_start_available": (
@@ -124,6 +126,11 @@ class DemoStartView(APIView):
             return start_refusal("bot_check_failed")
 
         with transaction.atomic():
+            # The authoritative day check, under this network's lock: the start is recorded in this transaction, so it
+            # counts exactly when the guest commits (a failure below rolls both back).
+            wait = DemoStartDayThrottle().claim(request)
+            if wait is not None:
+                return start_refusal("demo_rate_limited", headers={"Retry-After": str(max(1, math.ceil(wait)))})
             guest = User.objects.create_user(
                 email=f"guest-{uuid4().hex}@demo.invalid",
                 name="Demo guest",
@@ -137,6 +144,7 @@ class DemoStartView(APIView):
                 template="classic",
                 content=copy.deepcopy(SAMPLE_CONTENT),
             )
+            seed_bank(guest, resume)
             refresh = issue_refresh(guest)
         logger.info("Demo guest started: guest=%s", guest.pk)
         response = Response(

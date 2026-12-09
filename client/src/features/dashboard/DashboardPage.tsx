@@ -124,7 +124,7 @@ export function DashboardPage() {
       </div>
 
       {createError && (
-        <p role="alert" className="mt-4 text-sm text-destructive">
+        <p role="alert" className="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {createError}
         </p>
       )}

@@ -4,6 +4,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from "react-hook-
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { Input } from "@/components/ui/Input";
+import { Label } from "@/components/ui/Label";
 import { SortableList } from "@/components/ui/SortableList";
 import { Textarea } from "@/components/ui/Textarea";
 
@@ -67,12 +68,13 @@ export function ProjectsSection() {
                   <Input id={`p-${i}-url`} placeholder="https://…" {...register(`content.projects.${i}.url`)} />
                 </Field>
                 <div>
-                  <span className="mb-1.5 block text-sm font-semibold text-foreground">Technologies</span>
+                  <Label htmlFor={`p-${i}-tech`}>Technologies</Label>
                   <Controller
                     control={control}
                     name={`content.projects.${i}.technologies`}
                     render={({ field }) => (
                       <TagInput
+                        id={`p-${i}-tech`}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Add a technology and press Enter"

@@ -33,7 +33,7 @@ export function ConfirmDialog({
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-modal bg-foreground/50 backdrop-blur-[1px]" />
+        <D.Overlay className="fixed inset-0 z-modal bg-scrim/50 backdrop-blur-[1px]" />
         <D.Content
           {...returnFocus}
           className="fixed left-1/2 top-1/2 z-modal w-[90vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-surface p-6 shadow-heavy focus:outline-none"

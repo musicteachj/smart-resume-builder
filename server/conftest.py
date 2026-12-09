@@ -20,7 +20,7 @@ def _disable_throttling(monkeypatch):
 
     DRF throttling is cache-backed, so counters accumulate across tests in a process
     and would cause spurious 429s. DRF binds `THROTTLE_RATES` as a class attribute at
-    import time (so mutating settings + reloading api_settings does NOT change it) —
+    import time (so mutating settings + reloading api_settings does NOT change it):
     patch the class attribute directly. Tests that exercise throttling override this
     with a real rate and clear the cache.
     """
@@ -31,6 +31,7 @@ def _disable_throttling(monkeypatch):
             "auth": None,
             "refresh": None,
             "ai-burst": None,
+            "tailor-continue": None,
             "writes": None,
             "password-reset": None,
             "demo-start-hour": None,

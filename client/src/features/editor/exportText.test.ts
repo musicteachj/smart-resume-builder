@@ -40,7 +40,7 @@ describe("resumeToText", () => {
   it("separates the role from the company with a pipe, never an em dash", () => {
     const t = resumeToText(content);
     expect(t).toContain("Designer | Acme, NYC  (Jan 2022 – Present)");
-    expect(t).not.toContain("—");
+    expect(t).not.toContain("\u2014");
   });
 
   it("orders sections per sectionOrder", () => {
