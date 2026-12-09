@@ -181,7 +181,7 @@ describe("useTailorRun", () => {
     expect(result.current.error).toEqual({ code: "run_failed", detail: "This run has failed too many times." });
   });
 
-  it.each(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_busy"])(
+  it.each(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_run_too_large", "ai_busy"])(
     "treats a budget refusal (%s) on a started run as paused: the server copy, and Continue later",
     (code) => {
       const { result } = setup();

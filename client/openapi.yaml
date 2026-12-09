@@ -337,7 +337,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TailorError'
-          description: '`ai_rate_limited`, `ai_visitor_used`, or `ai_busy`.'
+          description: '`ai_rate_limited`, `ai_visitor_used`, `ai_run_too_large` (this
+            run''s worst case is larger than what''s left of the guest''s allowance),
+            or `ai_busy`.'
         '503':
           content:
             application/json:
@@ -396,7 +398,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TailorError'
-          description: '`ai_rate_limited`, `ai_visitor_used`, or `ai_busy`.'
+          description: '`ai_rate_limited`, `ai_visitor_used`, `ai_run_too_large` (this
+            run''s worst case is larger than what''s left of the guest''s allowance),
+            or `ai_busy`.'
         '503':
           content:
             application/json:

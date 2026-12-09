@@ -7,6 +7,7 @@
 #   FAKE_CURL_FAIL_FIRST=n   the first n requests answer 503
 #   FAKE_CURL_BODY=...     every answer has this body
 #   FAKE_LOGIN_STATUS=200  the login answers this status (404 unless set)
+#   FAKE_TAILOR_STATUS=200  a tailoring run's answer has this status (401 unless set)
 #   FAKE_DEMO_MODE=false   the demo status says demo_mode is this (true unless set)
 printf 'curl %s\n' "$*" >>"$FAKE_CALLS"
 
@@ -15,6 +16,7 @@ status=200
 case "$url" in
   */api/demo/status) body="{\"demo_mode\":${FAKE_DEMO_MODE:-true}}" ;;
   */health/ready) body='{"status":"ready"}' ;;
+  */api/ai/tailor-runs/*) body='{}' ; status="${FAKE_TAILOR_STATUS:-401}" ;;
   */api/auth/login) body='{}' ; status="${FAKE_LOGIN_STATUS:-404}" ;;
   *) body='<!doctype html><html><body><div id="root"></div></body></html>' ;;
 esac

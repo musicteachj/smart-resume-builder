@@ -146,7 +146,28 @@ def _claim(run: TailorRun) -> tuple[str | None, Response | None]:
     return (token, None) if token else (None, _conflict("run_busy"))
 
 
-def _budget_refusal(scope: str) -> Response:
+def _preflight(run: TailorRun, snapshot, entries: list[dict], visitor: int | None) -> Response | None:
+    """Contract step 5: the budget refusal for driving `run` from `snapshot` with `entries`, or None when it fits (or
+    the stretch makes no call). A refusal on the visitor cap says the allowance is used only when this stretch could
+    not fit at any size (`stretch.smallest_micros`: an empty bank and posting); otherwise `ai_run_too_large`, since a
+    shorter posting or a smaller bank may fit (a non-Latin bank or posting, priced by UTF-8 bytes, is the usual
+    case). Both use the spend without the guest's own calls still in flight: a run that would fit once they settle
+    is told to wait (`ai_busy`). A refusal inside the stream comes from `service._call`'s own reservation, which
+    refuses on the visitor cap only once the guest's settled spend has reached it, so `ai_visitor_used` stays true
+    there."""
+    amount = runs.preflight_micros(run, snapshot, entries)
+    if not amount:
+        return None
+    scope = ledger.preflight(amount_micros=amount, visitor_id=visitor)
+    if scope is None:
+        return None
+    if scope == "visitor":
+        # The guest's own calls still in flight count as spent until they settle: if this run would fit without
+        # them, say "wait" (`ai_busy`, as `ledger.reserve` does), not "used" or "too large".
+        if ledger.visitor_fits(amount_micros=amount, visitor_id=visitor, settled_only=True):
+            return refusal("ai_busy")
+        if ledger.visitor_fits(amount_micros=stretch.smallest_micros(snapshot), visitor_id=visitor, settled_only=True):
+            return refusal("ai_run_too_large")
     return refusal(_BUDGET_CODES.get(scope, "ai_unavailable"))
 
 
@@ -174,7 +195,10 @@ _REFUSED = OpenApiResponse(TailorErrorSerializer, description="`ai_off` or `ai_d
                                                               "server is taken (with Retry-After).")
 _BUSY = OpenApiResponse(TailorErrorSerializer, description="`run_busy`, `run_not_paused`, `questions_changed`, or "
                                                            "`run_failed`.")
-_LIMITED = OpenApiResponse(TailorErrorSerializer, description="`ai_rate_limited`, `ai_visitor_used`, or `ai_busy`.")
+_LIMITED = OpenApiResponse(TailorErrorSerializer, description="`ai_rate_limited`, `ai_visitor_used`, "
+                                                              "`ai_run_too_large` (this run's worst case is larger "
+                                                              "than what's left of the guest's allowance), or "
+                                                              "`ai_busy`.")
 
 
 class _TailorView(_AIView):
@@ -241,10 +265,9 @@ class TailorRunStartView(_TailorView):
                 if busy is not None:
                     raise _Refused(busy)
                 snapshot = stream.read_snapshot(run)  # step 2
-                scope = ledger.preflight(amount_micros=runs.preflight_micros(run, snapshot, entries),
-                                         visitor_id=visitor)  # step 5
-                if scope is not None:
-                    raise _Refused(_budget_refusal(scope))
+                budget = _preflight(run, snapshot, entries, visitor)  # step 5
+                if budget is not None:
+                    raise _Refused(budget)
                 # One row per run, when it starts (the count is kept from here on; a failed run is logged by
                 # `stream.drive` and retried with continue).
                 record_usage(user, stream.FEATURE, input_length=len(posting), output_length=0, success=True)
@@ -288,10 +311,9 @@ class TailorRunAnswersView(_TailorResumeView):
             if {a["question_id"] for a in answers} != {q["id"] for q in questions}:
                 return _conflict("questions_changed")
             payload = runs.apply_answers(run, snapshot, answers)  # a ValidationError is the 400
-            scope = ledger.preflight(amount_micros=runs.preflight_micros(run, snapshot, payload["entries"]),
-                                     visitor_id=_visitor_id(request.user))  # step 5
-            if scope is not None:
-                return _budget_refusal(scope)  # the answers are saved: a retry resumes with them
+            budget = _preflight(run, snapshot, payload["entries"], _visitor_id(request.user))  # step 5
+            if budget is not None:
+                return budget  # the answers are saved: a retry resumes with them
             handed_over = True
             events = stream.drive(run, token, Command(resume=payload), resuming=True)
             return stream.stream_response(events, run=run, token=token, idle_status=run.status, slot=slot)
@@ -371,10 +393,9 @@ class TailorRunContinueView(_TailorResumeView):
             paid_retry = run.status == Status.FAILED and not lost_pause and bool(stretch.stretch_from(snapshot))
             if paid_retry and run.failed_continues >= FAILED_CONTINUES_MAX:
                 return _conflict("run_failed")
-            amount = 0 if lost_pause else runs.preflight_micros(run, snapshot, entries)
-            scope = ledger.preflight(amount_micros=amount, visitor_id=visitor) if amount else None  # step 5
-            if scope is not None:
-                return _budget_refusal(scope)
+            budget = None if lost_pause else _preflight(run, snapshot, entries, visitor)  # step 5
+            if budget is not None:
+                return budget
             handed_over = True
             events = stream.drive(run, token, graph_input, resuming=resuming, paid_retry=paid_retry)
             return stream.stream_response(events, run=run, token=token, idle_status=run.status, slot=slot)

@@ -54,10 +54,10 @@ const RETRYABLE = new Set([
 /** Continue is offered for these, plus any server error (`http_5xx`, from a non-JSON 5xx). */
 const retryable = (code: string) => RETRYABLE.has(code) || /^http_5\d\d$/.test(code);
 
-/** Refusals that pause a run for good as far as this visitor goes (their demo AI share is used, or live AI is off):
- * Continue would only be refused again, so the way out is the primary action. The others (today's budget, a busy
- * demo) pass, so Continue stays. */
-const NO_CONTINUE = new Set(["ai_visitor_used", "ai_off"]);
+/** Refusals that pause a run for good as far as this visitor goes (their demo AI share is used, this run is larger
+ * than what's left of it, or live AI is off): Continue would only be refused again, so the way out is the primary
+ * action. The others (today's budget, a busy demo) pass, so Continue stays. */
+const NO_CONTINUE = new Set(["ai_visitor_used", "ai_run_too_large", "ai_off"]);
 
 const ALERT = "rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive";
 const HEADING = "font-display text-2xl font-semibold text-foreground focus:outline-none";

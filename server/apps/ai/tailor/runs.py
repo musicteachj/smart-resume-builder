@@ -45,7 +45,9 @@ continue after a dropped connection). Every request that drives a run follows it
    died-after-writes window from the node after the finished task. A refusal means release (the run keeps its
    status) and the friendly 429 (for a new run, the start's transaction is rolled back: no run, no count, and a bank
    it filled is emptied again); for an answer request the answers are already saved, so "today's budget is used
-   up, your answers are saved" is true. Both limits apply: the visitor cap
+   up, your answers are saved" is true. A visitor-cap refusal is `ai_run_too_large` when the same stretch with an
+   empty bank and posting would still fit (`stretch.smallest_micros`), and `ai_visitor_used` only when it would not
+   (the views' `_preflight`). Both limits apply: the visitor cap
    (`AI_VISITOR_BUDGET_USD`, spent plus the stretch must fit) and the day's room: when the month's budget is mostly
    spent, the day's allowance can drop to `AI_DAILY_FLOOR_USD` ($0.50), or below it when less than that is left.
    The worst case from the start is about $0.38 to $0.44 for a 22-entry bank, $0.46 to $0.52 for a bank at

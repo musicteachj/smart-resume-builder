@@ -152,7 +152,7 @@ def api(user):
 
 @pytest.fixture
 def guest_setup(guest, settings):
-    settings.AI_VISITOR_BUDGET_USD = Decimal("0.50")  # production's value (James, 2026-12-07), set explicitly
+    settings.AI_VISITOR_BUDGET_USD = Decimal("0.60")  # production's value (James, 2026-12-08), set explicitly
     client = APIClient()
     client.force_authenticate(user=guest)
     return client, Resume.objects.create(user=guest, title="Sample", content=CONTENT)
@@ -331,7 +331,7 @@ def test_start_counts_once_and_answers_do_not(guest, guest_setup, model):
 
 
 @pytest.mark.parametrize(("name", "value", "code"), [
-    ("AI_VISITOR_BUDGET_USD", "0.15", "ai_visitor_used"),  # today's cap: below one start's worst case
+    ("AI_VISITOR_BUDGET_USD", "0.15", "ai_visitor_used"),  # a cap below one start's worst case
     ("AI_MONTHLY_BUDGET_USD", "0.20", "ai_daily_used"),  # the day's room is below it
 ])
 def test_preflight_refusal_is_429_and_refunds_count(guest, guest_setup, model, settings, name, value, code):
@@ -343,6 +343,111 @@ def test_preflight_refusal_is_429_and_refunds_count(guest, guest_setup, model, s
     assert _counts(guest) == (0, 0)
     assert not TailorRun.objects.exists()
     assert model.calls == []
+
+
+# --- the visitor-cap refusal says whether the allowance is used or only this run is too large (Ruling R80) ---
+
+def _spend(guest, micros):
+    get_user_model().objects.filter(pk=guest.pk).update(demo_ai_spent_micros=micros)
+
+
+def _cap():
+    return int(django_settings.AI_VISITOR_BUDGET_USD * 1_000_000)
+
+
+def _smallest_start():
+    return stretch.cost_micros("select", 0, stretch.input_bound([], ""))
+
+
+def test_a_fresh_guest_with_a_non_latin_bank_gets_run_too_large(guest, guest_setup, model):
+    """Input is priced by UTF-8 bytes: a Cyrillic bank costs about twice what the same length in English does, so its
+    worst case passes the $0.60 cap before the guest spent anything. The allowance is not used, so the copy says the
+    run is too large, not that the allowance is gone."""
+    client, resume = guest_setup
+    for i in range(12):
+        BankEntry.objects.create(user=guest, kind="project", title=f"Проект {i}", detail="Ж" * 1000, position=i)
+    entries = runs.bank_entries(guest)
+    assert stretch.cost_micros("select", 0, stretch.input_bound(entries, POSTING)) > _cap() > _smallest_start()
+    response = _start(client, resume)
+    assert response.status_code == 429
+    assert response.json() == {"detail": REFUSALS["ai_run_too_large"][1], "code": "ai_run_too_large"}
+    assert _counts(guest) == (0, 0)
+    assert not TailorRun.objects.exists()
+    assert model.calls == []
+
+
+@pytest.mark.parametrize(("over_by", "code"), [(0, "ai_run_too_large"), (1, "ai_visitor_used")])
+def test_a_start_says_used_only_when_no_run_could_fit(guest, guest_setup, model, over_by, code):
+    """What's left is exactly the smallest run's worst case (an empty bank and posting): this run, a little larger,
+    is too large. One micro-dollar less and no run of any size fits: the allowance is used."""
+    client, resume = guest_setup
+    _spend(guest, _cap() - _smallest_start() + over_by)
+    response = _start(client, resume)
+    assert response.status_code == 429
+    assert response.json() == {"detail": REFUSALS[code][1], "code": code}
+    assert _counts(guest) == (0, 0)
+    assert not TailorRun.objects.exists()
+    assert model.calls == []
+
+
+@pytest.mark.parametrize(("over_by", "code"), [(0, "ai_run_too_large"), (1, "ai_visitor_used")])
+def test_answers_refused_on_the_visitor_cap_say_which(guest, guest_setup, model, over_by, code):
+    client, resume = guest_setup
+    run_id, (question,) = _paused(client, guest, resume, model)
+    _spend(guest, _cap() - stretch.smallest_micros(_graph_state(run_id)) + over_by)
+    response = _answers(client, run_id, [{"question_id": question["id"], "has_experience": True,
+                                          "text": "Two years of Terraform."}])
+    assert response.status_code == 429
+    assert response.json() == {"detail": REFUSALS[code][1], "code": code}
+    run = TailorRun.objects.get(pk=run_id)
+    assert (run.status, run.lease_token) == ("paused", None)
+    assert question["id"] in run.answers  # saved: a retry resumes with them
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize(("over_by", "code"), [(0, "ai_run_too_large"), (1, "ai_visitor_used")])
+def test_continue_refused_on_the_visitor_cap_says_which(guest, guest_setup, model, monkeypatch, over_by, code):
+    client, resume = guest_setup
+    reserve = ledger.reserve
+
+    def refuse_the_rewrite(**kwargs):
+        if kwargs["feature"] == "tailor-rewrite":
+            raise ledger.BudgetRefused("daily")
+        return reserve(**kwargs)
+
+    monkeypatch.setattr(ledger, "reserve", refuse_the_rewrite)
+    model.script += [_select(guest), _gaps()]
+    events = _events(_start(client, resume))
+    assert events[-1][1]["code"] == "ai_daily_used"
+    run_id = events[0][1]["run_id"]
+    snapshot = _graph_state(run_id)
+    assert snapshot.next == ("rewrite",)
+    _spend(guest, _cap() - stretch.smallest_micros(snapshot) + over_by)
+    response = _continue(client, run_id)
+    assert response.status_code == 429
+    assert response.json() == {"detail": REFUSALS[code][1], "code": code}
+    assert TailorRun.objects.get(pk=run_id).status == "paused"
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize(("settled", "code"), [
+    (0, "ai_busy"),  # a fresh guest with an ATS check still running: wait for it, the allowance is not used
+    (None, "ai_visitor_used"),  # even with that call settled at nothing, no run of any size fits
+])
+def test_a_guests_own_call_in_flight_is_not_spent_allowance(guest, guest_setup, model, settled, code):
+    client, resume = guest_setup
+    if settled is None:
+        _spend(guest, _cap() - _smallest_start() + 1)
+    hold = ledger.reserve(amount_micros=350_000, feature="ats-check", model=django_settings.AI_MODEL_TAILOR,
+                          visitor_id=guest.pk)
+    response = _start(client, resume)
+    assert response.status_code == 429
+    assert response.json() == {"detail": REFUSALS[code][1], "code": code}
+    assert not TailorRun.objects.exists() and model.calls == []
+    if code == "ai_busy":
+        ledger.settle(hold, 20_000, how="usage")  # the call finishes: the run now fits
+        model.script += [_select(guest), _gaps("terraform")]
+        assert _names(_events(_start(client, resume)))[-1] == "questions"
 
 
 def test_start_with_nothing_to_tailor_is_400(api, user, model):
@@ -1166,6 +1271,13 @@ def test_another_users_run_and_a_missing_run_cannot_be_deleted(api, user, resume
     assert api.delete(f"{URL}/{uuid.uuid4()}").status_code == 404
     assert APIClient().delete(f"{URL}/{run_id}").status_code == 401
     assert TailorRun.objects.filter(pk=run_id).exists() and _checkpoint_rows(run_id) > 0
+
+
+@pytest.mark.parametrize("demo_mode", [False, True])
+def test_a_signed_out_detail_read_is_401(settings, demo_mode):
+    # deploy/smoke.sh relies on this answer to prove the tailoring routes are mounted (an unknown /api/ai/ path is 404).
+    settings.DEMO_MODE = demo_mode
+    assert APIClient().get(f"{URL}/{uuid.UUID(int=0)}").status_code == 401
 
 
 def test_a_run_with_a_live_lease_is_not_deleted(api, user, resume, model):

@@ -9,6 +9,15 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+The experience bank and a tailoring workflow built on it. Your experience lives in one place (a bank of roles,
+projects, skills, education, and facts, each saying where it came from), and tailoring a resume to a job posting is now
+a LangGraph workflow that picks entries, asks about gaps and missing numbers, writes a draft where every claim cites
+its bank source, fact-checks it, scores it, and saves a new resume. In the eval, it wrote 0 of 268 unsupported claims
+against 33 of 84 for the old single call, at about $0.02 a run. It replaces the tailor modal, and the visual
+walkthrough fixes that came with it make the interface say "resume" everywhere.
+
 ### Added
 
 - The experience bank API (`apps.bank`): a per-user store of roles, projects, education, skills, and facts at
@@ -48,7 +57,7 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
 - A demo guest's storage cap now counts tailoring runs and their saved workflow state, and the storage-limit message
   says so. A finished run's saved workflow state is deleted once its tailored resume is saved. `cleanup_demo` also deletes saved workflow state that no run owns (`checkpoint_threads_swept` in its
   summary line).
-- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against today's single tailoring
+- A tailoring eval (`run_ai_evals --feature tailor-run`): 8 cases, 3 runs each, against the old single
   call. An independent LLM judge grades every claim against the bank that side had. Result: the workflow had 0 of
   268 claims unsupported, the single call 33 of 84 (`docs/evals/tailoring-scorecard.md`).
 - Delete a tailoring run (`DELETE /api/ai/tailor-runs/<id>`): a run that is not running is removed with its saved
@@ -70,8 +79,31 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   credit, and "Start over" deletes the run after a confirm. A demo
   guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
   resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
+- Production settings: the per-guest AI budget goes from $0.15 to $0.60 (`AI_VISITOR_BUDGET_USD`, also the new
+  `settings.py` default) and demo starts per IP go from 10 to 3 a day (`DEMO_STARTS_PER_DAY`). A tailoring run is
+  preflighted, not held: the guest's spend plus the next stretch's worst case must fit under the cap, and each step
+  reserves only its own call. An English run fits for a fresh guest at any bank size; one with a non-Latin bank or
+  posting (priced by UTF-8 bytes, two to four times as much) may not. The $0.60 is real spend, so two guests from
+  one network can use up a day's paced allowance; Turnstile, the start limit, and the monthly budget bound it, and a
+  per-IP dollar cap stays open (`docs/DEPLOYMENT.md`).
+- The daily demo start limit counts successful starts only: a failed bot check, a full demo, or a bad request no
+  longer uses one of a network's 3 starts a day, and a network at the limit is still refused before the bot check.
+  The hourly limit (5) still counts every attempt. The binding check runs again under a per-network lock inside the
+  transaction that creates the guest and records the start there, so concurrent starts cannot pass the limit and a
+  start that fails after creating the guest is not counted.
+- A tailoring run refused on the guest's allowance while a smaller run would still fit now answers 429
+  `ai_run_too_large` ("This run is larger than what's left of your demo's live AI allowance. A shorter job posting or
+  a smaller experience bank may fit.") at the start, the answers, and a continue. "You've used this demo's live AI
+  allowance" (`ai_visitor_used`) now means even a run with an empty bank and posting would not fit. A run that would
+  fit once the guest's own AI call still in flight settles answers `ai_busy` instead. The tailoring page treats
+  `ai_run_too_large` like `ai_visitor_used`: no Continue, and "Back to the editor" as the main action.
+- `deploy/smoke.sh` has a fifth check: an unauthenticated `GET /api/ai/tailor-runs/<zero uuid>` answers 401.
+- New dependencies: `langgraph` and `langgraph-checkpoint-postgres`. The setup task's migrate creates the checkpoint
+  tables.
+- **Deploy order:** run the `PortfolioApps` deploy in portfolio-infra right after this release's deploy; until then the
+  hourly cleanup still runs 1.1.0 code, which fails on guests that own bank or run rows (`docs/DEPLOYMENT.md`).
 
-### Visual walkthrough fixes
+### Fixed
 
 - Source popovers on the tailoring result are named "Source N" for screen readers. A peek puts nothing in the Tab
   order and closes when focus leaves its marker, and a source marker never wraps onto a line by itself.
@@ -96,6 +128,11 @@ implementation phase (see `PLAN.md`) cuts a `0.x.0` version; `1.0.0` marks the f
   each view, and the editor sections have one-line descriptions.
 - The legal pages and the sign-in, register, and reset pages share the landing page's footer and gutter. The landing
   page's feature grid shows three across at desktop width, and a failed "New resume" shows a tinted error.
+
+### Security
+
+- LangSmith and LangChain tracing are forced off in `settings.py`, so no resume text can reach a third party through
+  LangGraph.
 
 ### Removed
 
@@ -960,7 +997,8 @@ Project planning and Phase 1 scaffold.
 - Abandoned prior scaffold (pnpm workspaces, `packages/shared`, Prisma schema, implementation
   guide) — superseded by the fresh Django + React plan in `PLAN.md`
 
-[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/musicteachj/smart-resume-builder/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/musicteachj/smart-resume-builder/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.17.0...v1.0.0
 [0.17.0]: https://github.com/musicteachj/smart-resume-builder/compare/v0.16.0...v0.17.0
