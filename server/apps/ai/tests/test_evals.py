@@ -1174,3 +1174,30 @@ def test_the_intro_says_the_default_judge_also_runs_the_single_call(settings):
             "sides; with `AI_MODEL_EVAL_JUDGE=claude-sonnet-5` neither side shares the judge's model.") in text
     settings.AI_MODEL_EVAL_JUDGE = "claude-sonnet-5"
     assert "self-preference" not in "\n".join(tailoring.comparison_section(rows))
+
+
+# PR #82 review: a claim the judge never saw must not shift the numbering
+
+def test_variant_numbers_claims_as_the_judge_did_when_an_item_is_dropped():
+    from apps.ai.evals import runner
+
+    items = [
+        {"section": "bullet", "role": "Engineer", "text": "Built the billing service.", "rewritten": True},
+        {"section": "bullet", "role": "Engineer", "text": "   ", "rewritten": True},  # blank: the judge drops it
+        {"section": "bullet", "role": "Engineer", "text": "Cut costs by 40%.", "rewritten": True},
+        {"section": "skill", "role": "", "text": "Python"},
+    ]
+    # The judge saw three claims and flagged its number 2, "Cut costs by 40%."
+    finding = {"number": 2, "section": "bullet", "text": "Cut costs by 40%.", "problem": "not_stated",
+               "reason": "No figure in the bank."}
+    output = {"claim_items": items, "judge": {"judged": 3, "unsupported": [finding]}, "claims": []}
+    variant = runner._variant("workflow", output, [], "Bank", bank_entries=1, workflow=True)
+
+    assert variant.claims == 3 and variant.bullets == 2 and variant.rewritten_bullets == 2
+    assert [(v["text"], v["verdict"]) for v in variant.verdicts] == [
+        ("Built the billing service.", "supported"),
+        ("Cut costs by 40%.", "unsupported: not_stated"),
+        ("Python", "supported"),
+    ]
+    assert variant.verdicts[1]["rewritten"] is True  # the extra keys survive the filter
+    assert variant.unsupported == 1 and variant.unsupported_bullets == 1 and variant.unsupported_rewritten == 1

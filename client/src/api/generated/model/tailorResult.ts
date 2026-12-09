@@ -7,6 +7,7 @@
  */
 import type { TailorDraft } from './tailorDraft';
 import type { TailorFinding } from './tailorFinding';
+import type { TailorFixed } from './tailorFixed';
 
 export interface TailorResult {
   draft: TailorDraft;
@@ -15,6 +16,8 @@ export interface TailorResult {
   /** @nullable */
   match_score: number | null;
   findings: TailorFinding[];
+  /** Conflicts the person settled by answering a question (not declined), every pause of the run. A claim that is also in `removed` was taken out after all. */
+  fixed?: TailorFixed[];
   /** True when the score was given to a draft that still had the removed claims. */
   score_before_removal?: boolean;
 }

@@ -128,6 +128,17 @@ walkthrough fixes that came with it make the interface say "resume" everywhere.
   each view, and the editor sections have one-line descriptions.
 - The legal pages and the sign-in, register, and reset pages share the landing page's footer and gutter. The landing
   page's feature grid shows three across at desktop width, and a failed "New resume" shows a tinted error.
+- The privacy page says what tailoring sends to Anthropic (the posting, the experience bank, and your answers) and
+  lists the experience bank and tailoring runs, with their saved progress, under what we store and how to delete them.
+- "Scored before the claims it couldn't verify were removed" shows only when the claims really were removed after
+  the score, not after a last rewrite that removed them before it.
+- "Fixed with your answer" appears on the tailoring result for each conflict question you answered: the server now
+  keeps them through the last fact-check and returns them as `fixed`.
+- Answers the server won't take (a question already answered differently) show the server's reason with Continue,
+  which resumes with the answers already saved, instead of a generic error with no way forward.
+- In the import dialog, typing or pasting text drops a chosen file, so the text is what gets parsed.
+- A demo guest whose resume limit stops a finished run from saving gets Continue right away, with a line saying to make
+  room first; Continue saves the result without another AI call.
 
 ### Security
 

@@ -61,16 +61,8 @@ const RESULT: Result = {
   },
   removed: ["Owned on-call for 30 production services."],
   match_score: 82,
+  // The last fact-check's findings: the conflict asked about earlier is no longer among them.
   findings: [
-    {
-      claim: "Led a team of eight engineers.",
-      problem: "conflict",
-      entry_id: "fact-1",
-      question: "Which is right?",
-      question_id: "q-1",
-      topic: "Team size",
-      declined: false,
-    },
     {
       claim: "Owned on-call for 30 production services.",
       problem: "untraceable",
@@ -78,6 +70,14 @@ const RESULT: Result = {
       question: null,
       question_id: null,
       topic: null,
+    },
+  ],
+  fixed: [
+    {
+      claim: "Led a team of eight engineers.",
+      question: "Which is right?",
+      question_id: "c1-1",
+      topic: "led a team of eight engineers.",
     },
   ],
 };
@@ -311,14 +311,43 @@ describe("ResultSummary", () => {
     expect(within(removed).getByRole("link", { name: "Add it to your experience bank" })).toHaveAttribute("href", "/bank");
   });
 
-  it("doesn't call a declined answer a fix", () => {
-    const declined = { ...RESULT, findings: [{ ...RESULT.findings[0], declined: true }], removed: [] };
+  it("lists only what the server says an answer fixed (a declined question is never in `fixed`)", () => {
+    // A run saved before `fixed` existed: a finding that names a question is not a fix by itself.
+    const legacy: Result = {
+      ...RESULT,
+      removed: [],
+      fixed: undefined,
+      findings: [
+        {
+          claim: "Led a team of eight engineers.",
+          problem: "conflict",
+          entry_id: "fact-1",
+          question: "Which is right?",
+          question_id: "q-1",
+          topic: "Team size",
+          declined: false,
+        },
+      ],
+    };
     render(
       <MemoryRouter>
-        <ResultSummary result={declined} />
+        <ResultSummary result={legacy} />
       </MemoryRouter>,
     );
     expect(screen.queryByText("Fixed with your answer:")).not.toBeInTheDocument();
     expect(screen.getByText("Every claim traces to your bank.")).toBeInTheDocument();
+  });
+
+  it("doesn't call a claim fixed when the last check removed it after all", () => {
+    const undone = { ...RESULT, removed: ["Led a team of eight engineers."] };
+    render(
+      <MemoryRouter>
+        <ResultSummary result={undone} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText("Fixed with your answer:")).not.toBeInTheDocument();
+    expect(screen.getByText("Removed, couldn't verify:").closest("li")).toHaveTextContent(
+      '"Led a team of eight engineers."',
+    );
   });
 });

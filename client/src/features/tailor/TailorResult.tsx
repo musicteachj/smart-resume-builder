@@ -36,8 +36,9 @@ export function MatchScore({ result }: { result: Result }) {
 
 /** What the fact-check changed: claims an answer fixed, and claims removed because the bank can't back them up. */
 export function FactCheck({ result }: { result: Result }) {
-  // A claim counts as fixed when a question about it was answered (not declined) and the claim wasn't removed.
-  const fixed = result.findings.filter((f) => f.question_id && !f.declined && !result.removed.includes(f.claim));
+  // The server lists the conflicts an answer settled (`fixed`; a declined question is never there). One the last
+  // fact-check removed after all isn't shown as fixed. A run saved before `fixed` existed has none.
+  const fixed = (result.fixed ?? []).filter((f) => !result.removed.includes(f.claim));
   return (
     <div>
       <h2 className={cn(eyebrow, "border-t border-border pt-4")}>Fact-check</h2>

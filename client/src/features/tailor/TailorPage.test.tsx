@@ -483,6 +483,9 @@ describe("TailorPage", () => {
   it.each([
     ["questions_changed", "These answers don't match the questions this run is asking. Reload the run to see them."],
     ["run_not_paused", "This run isn't waiting for answers."],
+    // A field error on the answers (`stream.ts`): Continue resumes with the answers already saved, or shows the
+    // run's questions again.
+    ["invalid_answers", "You already answered these questions, and those answers are in your experience bank. Continue picks up with them."],
   ])("offers Continue when the run refuses the answers (%s), with the server's copy", async (code, detail) => {
     await startRun();
     act(() => emit({ type: "questions", questions: [GAP] }));
@@ -530,6 +533,36 @@ describe("TailorPage", () => {
     expect(screen.getByText("Saved as a new resume.")).toBeInTheDocument();
     expect(screen.queryByText("The tailored resume was deleted.")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open tailored resume" })).toHaveAttribute("href", "/resumes/res-2");
+  });
+
+  it("offers Continue when a guest's resume cap stops the save at the end of a run", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "score", summary: "Match score 82 of 100, good enough" }));
+    act(() => emit({ type: "step", step: "finish", summary: "Finished after 1 rewrite" }));
+    act(() =>
+      emit({ type: "error", code: "demo_limit", detail: "This demo can hold up to 3 resumes. Delete one to make room." }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("This demo can hold up to 3 resumes.");
+    // Worded for both caps (resumes and storage): the server's line above says which.
+    expect(screen.getByText(/Make room \(delete a resume, for example\), then press Continue to save it\./)).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Continue" }));
+    expect(mocks.stream).toHaveBeenLastCalledWith(
+      { kind: "continue", runId: "run-1" },
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    // Still no room: the same refusal, and Continue stays.
+    act(() => emit({ type: "error", code: "demo_limit", detail: "This demo can hold up to 3 resumes. Delete one to make room." }));
+    expect(within(screen.getByRole("main")).getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  it("doesn't offer Continue for a demo cap before the run finished", async () => {
+    await startRun();
+    act(() => emit({ type: "step", step: "select", summary: "Picked 12 of 22 entries" }));
+    act(() => emit({ type: "error", code: "demo_limit", detail: "This demo has reached its storage limit." }));
+    expect(screen.getByRole("alert")).toHaveTextContent("This demo has reached its storage limit.");
+    expect(screen.queryByText(/press Continue/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("main")).queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   it("shows the server's copy for a terminal error, with a way back to the editor", async () => {

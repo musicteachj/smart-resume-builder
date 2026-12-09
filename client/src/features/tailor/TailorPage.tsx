@@ -50,9 +50,17 @@ const RETRYABLE = new Set([
   // Answers sent for a pause the run has left: continue re-streams its current questions or state.
   "questions_changed",
   "run_not_paused",
+  // Answers the server wouldn't take (a question already answered differently, say): nothing of this request was
+  // saved, so continue resumes with the answers saved before, or shows the questions again.
+  "invalid_answers",
 ]);
 /** Continue is offered for these, plus any server error (`http_5xx`, from a non-JSON 5xx). */
 const retryable = (code: string) => RETRYABLE.has(code) || /^http_5\d\d$/.test(code);
+
+/** A guest's demo cap refused the save at the very end (the graph had finished): continue only saves the result, with
+ * no AI call, so it works once the guest makes room. */
+const savePending = (error: RunError | null, steps: { step: string }[]) =>
+  error?.code === "demo_limit" && steps[steps.length - 1]?.step === "finish";
 
 /** Refusals that pause a run for good as far as this visitor goes (their demo AI share is used, this run is larger
  * than what's left of it, or live AI is off): Continue would only be refused again, so the way out is the primary
@@ -312,7 +320,8 @@ export function TailorPage() {
       );
       break;
     }
-    case "error":
+    case "error": {
+      const unsaved = savePending(run.error, run.steps);
       view = (
         <div className="space-y-4">
           <h1 ref={headingRef} tabIndex={-1} className={HEADING}>
@@ -323,12 +332,18 @@ export function TailorPage() {
               {errorText(run.error)}
             </p>
           )}
+          {unsaved && (
+            <p className="text-sm text-foreground">
+              Your tailored resume is written but not saved yet. Make room (delete a resume, for example), then press
+              Continue to save it. It doesn't use another AI credit.
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             {run.runId && startOverButton}
             <Button asChild variant="secondary">
               <Link to={editorPath}>Back to the editor</Link>
             </Button>
-            {run.runId && run.error && retryable(run.error.code) && (
+            {run.runId && run.error && (retryable(run.error.code) || unsaved) && (
               <Button onClick={run.continueRun}>
                 <RefreshCw className="h-4 w-4" aria-hidden /> Continue
               </Button>
@@ -337,6 +352,7 @@ export function TailorPage() {
         </div>
       );
       break;
+    }
   }
 
   const done = run.phase === "done" && run.result;

@@ -49,6 +49,21 @@ export function PrivacyPage() {
             including the job description you pasted to write them.
           </li>
           <li>
+            <strong className="font-semibold">Experience bank:</strong> the roles, projects, skills,
+            education, and facts that tailoring builds resumes from. That includes what was copied
+            from a resume and the answers you give to tailoring questions, each saved with the date,
+            the job, and the question asked.
+          </li>
+          <li>
+            <strong className="font-semibold">Tailoring runs:</strong> for each run, the job
+            description you pasted, the steps it finished, its questions and your answers, and the
+            result (the tailored draft, its match score, and what the fact-check fixed or removed).
+            While a run is going, the workflow also saves its progress (including its drafts and a
+            copy of the bank entries it uses) so it can pause for your answers and pick up again. That
+            saved progress is deleted once the run saves its tailored resume, or when the run is
+            deleted.
+          </li>
+          <li>
             <strong className="font-semibold">AI usage logs:</strong> for each AI request, which
             feature you used, how many characters went in and came out, whether it succeeded, and
             when. These logs never contain the text itself, and our AI error logs never include your
@@ -76,8 +91,10 @@ export function PrivacyPage() {
             <strong className="font-semibold">Generate a summary:</strong> your resume content.
           </li>
           <li>
-            <strong className="font-semibold">Tailor to a job:</strong> your resume content and the
-            job description you paste.
+            <strong className="font-semibold">Tailor to a job:</strong> the job description you paste,
+            the entries in your experience bank (filled from your resume if the bank is empty), and
+            your answers to its questions, which are saved to your experience bank. Your name and
+            contact details aren&apos;t sent: they are copied into the tailored resume directly.
           </li>
           <li>
             <strong className="font-semibold">Import a resume:</strong> the text extracted from your
@@ -163,7 +180,13 @@ export function PrivacyPage() {
         </p>
         <p>
           Ending your demo (Sign out and end demo) deletes it from the app right away. Deleting a
-          resume also deletes its version history and its cover letters.
+          resume also deletes its version history and its cover letters, but not your experience bank
+          or your tailoring runs.
+        </p>
+        <p>
+          You can delete bank entries on the Experience bank page. On the tailoring page, Start over
+          deletes the run on screen (the tailored resume it saved stays). Ending your demo, or the
+          automatic removal after 24 hours, deletes all your tailoring runs and your experience bank.
         </p>
       </LegalSection>
 

@@ -19,7 +19,7 @@ from apps.ai import service
 from . import tailoring
 from .cases import Case
 from .graders import invented_metrics, strings_in
-from .judge import UNSETTLED, split
+from .judge import UNSETTLED, _item, split
 
 
 @dataclass
@@ -74,9 +74,17 @@ def _variant(label: str, output: dict, checks: list[CheckResult], source: str, *
              workflow: bool) -> tailoring.Variant:
     """One side's row. The claims, bullets, and unsupported counts come from what the judge check recorded on the
     output (`output["judge"]`), so both sides are counted on the claims the judge graded. Unsettled findings (the
-    bank disagrees with itself) are counted apart, never as unsupported."""
+    bank disagrees with itself) are counted apart, never as unsupported.
+
+    The items go through the judge's own filter (`judge._item`: a claim with no text is never sent) before they are
+    numbered, so finding number n is the n-th claim the judge saw; each kept item keeps its extra keys
+    (`rewritten`)."""
     judged = output.get("judge") if isinstance(output.get("judge"), dict) else None
-    items = output.get("claim_items") or []
+    items = []
+    for raw in output.get("claim_items") or []:
+        item = _item(raw)
+        if item:
+            items.append({**raw, **item} if isinstance(raw, dict) else item)
     if judged is not None:
         items = items[: judged["judged"]]
     findings = judged["unsupported"] if judged else []

@@ -106,9 +106,26 @@ def test_number_question_attaches_to_existing_entry_only(user, role):
 
 def test_unknown_question_id_is_400(user):
     run = _run(user, questions=[_q()])
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as refused:
         runs.apply_answers(run, _snap(run), [_ans("nope")])
+    assert refused.value.detail == {"answers": runs.ANSWERS_UNKNOWN}
     assert not BankEntry.objects.exists()
+
+
+def test_answer_errors_are_visitor_copy_without_question_ids(user):
+    """PR #82 review M3: the page shows these as they are, so they never name an internal question id."""
+    run = _run(user, questions=[_q("c1-2", kind="conflict")])
+    with pytest.raises(ValidationError) as too_long:
+        runs.apply_answers(run, _snap(run), [_ans("c1-2", text="x" * 501)])
+    assert too_long.value.detail == {"answers": runs.ANSWER_LENGTH}
+    runs.apply_answers(run, _snap(run), [_ans("c1-2", text="It was 5.")])
+    with pytest.raises(ValidationError) as again:
+        runs.apply_answers(run, _snap(run), [_ans("c1-2", text="It was 6.")])
+    assert again.value.detail == {"answers": runs.ANSWERS_SAVED}
+    assert runs.ANSWERS_SAVED == ("You already answered these questions, and those answers are in your experience "
+                                  "bank. Continue picks up with them.")
+    for copy in (runs.ANSWERS_UNKNOWN, runs.ANSWER_LENGTH, runs.ANSWERS_SAVED):
+        assert "c1-2" not in copy and "question " not in copy.lower().replace("questions", "")
 
 
 def test_unanswered_question_is_declined_and_empty_text_is_400(user):
@@ -255,9 +272,36 @@ def test_save_result_validates_and_creates_resume(user, source, role):
 
 
 def test_save_result_flags_score_before_removal(user, source, role):
+    """Only a removal in `finish` (after the score) is flagged."""
     run = _run(user, source)
-    runs.save_result(run, _state(role, removed=["Led 50 people"]))
+    runs.save_result(run, _state(role, removed=["Led 50 people"], removed_after_score=True, rewrites=1))
     assert run.result["removed"] == ["Led 50 people"] and run.result["score_before_removal"] is True
+
+
+def test_save_result_does_not_flag_a_removal_before_the_score(user, source, role):
+    """After the last rewrite `fact_check` removes the claims and `score` grades the draft without them."""
+    run = _run(user, source)
+    runs.save_result(run, _state(role, removed=["Led 50 people"], removed_after_score=False, rewrites=2))
+    assert run.result["removed"] == ["Led 50 people"] and "score_before_removal" not in run.result
+
+
+@pytest.mark.parametrize("rewrites, flagged", [(1, True), (2, False)])
+def test_save_result_from_a_checkpoint_without_removed_after_score(user, source, role, rewrites, flagged):
+    """A run that finished before the graph recorded `removed_after_score` (saved later by continue): only `finish`
+    removes claims with fewer than MAX_REWRITES rewrites, so that says when they went."""
+    run = _run(user, source)
+    runs.save_result(run, _state(role, removed=["Led 50 people"], rewrites=rewrites))
+    assert run.result.get("score_before_removal", False) is flagged
+
+
+def test_save_result_lists_the_conflicts_an_answer_fixed(user, source, role):
+    fixed = [{"claim": "Led 8 people.", "question": "How many people?", "question_id": "c1-1", "topic": "led 8"}]
+    run = _run(user, source)
+    runs.save_result(run, _state(role, fixed=fixed))
+    assert run.result["fixed"] == fixed
+    other = _run(user, source)
+    runs.save_result(other, _state(role))  # a checkpoint from before `fixed`: none
+    assert other.result["fixed"] == []
 
 
 def test_save_result_without_source_uses_empty_sections_and_clamps_title(user, source, role):

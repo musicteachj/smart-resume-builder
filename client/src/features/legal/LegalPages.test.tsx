@@ -51,6 +51,26 @@ describe("public demo copy", () => {
     }
   });
 
+  it("privacy covers what tailoring sends, stores, and deletes", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <PrivacyPage />
+      </MemoryRouter>,
+    );
+    const text = container.textContent ?? "";
+    // What the tailoring workflow sends to Anthropic: the posting, the bank, and the answers (saved to the bank).
+    expect(text).toMatch(/Tailor to a job:.*job description you paste.*experience bank.*answers to its questions/);
+    expect(text).toContain("which are saved to your experience bank");
+    // What is stored: the bank, the runs, and the workflow's saved progress, and when that progress goes.
+    for (const stored of ["Experience bank:", "Tailoring runs:", "saves its progress"]) expect(text).toContain(stored);
+    expect(text).toMatch(/deleted once the run saves its tailored resume, or when the run is deleted/);
+    // A deleted resume leaves the bank and the runs. Start over deletes only the run on screen; ending the demo or the
+    // 24-hour removal deletes every run and the bank.
+    expect(text).toContain("but not your experience bank or your tailoring runs");
+    expect(text).toContain("Start over deletes the run on screen (the tailored resume it saved stays)");
+    expect(text).toMatch(/Ending your demo, or the automatic removal after 24 hours, deletes all your tailoring runs/);
+  });
+
   it.each([
     ["Privacy", PrivacyPage],
     ["Terms", TermsPage],

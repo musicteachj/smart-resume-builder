@@ -63,6 +63,7 @@ export * from './tailorErrorEventEvent';
 export * from './tailorErrorEventName';
 export * from './tailorFinding';
 export * from './tailorFindingProblemEnum';
+export * from './tailorFixed';
 export * from './tailorLimitError';
 export * from './tailorQuestion';
 export * from './tailorQuestionKindEnum';

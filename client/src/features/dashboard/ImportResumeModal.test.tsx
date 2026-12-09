@@ -114,6 +114,41 @@ describe("ImportResumeModal", () => {
     expect(parseMutate).not.toHaveBeenCalled();
   });
 
+  it("drops a chosen file once the visitor types or pastes, and parses the text instead", async () => {
+    parseMutate.mockResolvedValue({ content: parsed, ai_usage: { calls_today: 1, daily_limit: 10 } });
+    render(<ImportResumeModal open onOpenChange={() => {}} />);
+    const notes = new File(["Maya Chen, Senior Product Designer"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Upload resume file"), { target: { files: [notes] } });
+    expect(screen.getByLabelText("Upload resume file").closest("label")).toHaveTextContent("notes.txt");
+    fireEvent.click(screen.getByRole("button", { name: /parse/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/unsupported file type/i);
+
+    // A few characters: the file is gone, so the button waits for enough text, and the file's error goes with it.
+    fireEvent.change(screen.getByLabelText(/paste/i), { target: { value: "Maya" } });
+    expect(screen.getByLabelText("Upload resume file").closest("label")).not.toHaveTextContent("notes.txt");
+    expect(screen.getByLabelText("Upload resume file").closest("label")).toHaveTextContent("PDF or DOCX");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /parse/i })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/paste/i), { target: { value: "Maya Chen\nSenior Product Designer" } });
+    fireEvent.click(screen.getByRole("button", { name: /parse/i }));
+    await screen.findByRole("button", { name: /open in editor/i });
+    expect(parseMutate).toHaveBeenCalledWith({ data: { text: "Maya Chen\nSenior Product Designer" } });
+  });
+
+  it("locks the paste box while a parse is in flight, so the file it is reading stays chosen", async () => {
+    let finish: (v: unknown) => void = () => {};
+    parseMutate.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<ImportResumeModal open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/paste/i), { target: { value: "Maya Chen\nSenior Product Designer" } });
+    fireEvent.click(screen.getByRole("button", { name: /parse/i }));
+    await screen.findByText(/parsing with ai/i);
+    expect(screen.getByLabelText(/paste/i)).toBeDisabled();
+
+    finish({ content: parsed, ai_usage: { calls_today: 1, daily_limit: 10 } });
+    await screen.findByRole("button", { name: /open in editor/i });
+  });
+
   it("still shows the server's message when the AI call itself fails", async () => {
     const aiDown = new AxiosError("Request failed with status code 502", "ERR_BAD_RESPONSE");
     aiDown.response = { status: 502, data: { detail: "AI down" } } as AxiosError["response"];

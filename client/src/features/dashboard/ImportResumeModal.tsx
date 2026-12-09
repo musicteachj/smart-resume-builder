@@ -144,7 +144,14 @@ export function ImportResumeModal({
               Please don't upload a real resume.
             </p>
           )}
-          <FileControl ariaLabel="Upload resume file" onFile={(f) => setFile(f ?? null)} fileName={file?.name} />
+          <FileControl
+            ariaLabel="Upload resume file"
+            onFile={(f) => {
+              setFile(f ?? null);
+              setError("");
+            }}
+            fileName={file?.name}
+          />
           <div className="text-center text-xs text-muted-foreground">or</div>
           <div>
             <Label htmlFor={pasteId}>Paste resume text</Label>
@@ -152,8 +159,17 @@ export function ImportResumeModal({
               id={pasteId}
               placeholder="Paste your resume text here…"
               rows={6}
+              // The parse in flight already chose its text (or file): an edit now would only drop the file's name.
+              disabled={step === "parsing"}
               value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
+              onChange={(e) => {
+                setPasted(e.target.value);
+                // The text is what gets parsed now, not the file (which would win): drop it, and any error about it.
+                if (file) {
+                  setFile(null);
+                  setError("");
+                }
+              }}
             />
           </div>
           {error && (
