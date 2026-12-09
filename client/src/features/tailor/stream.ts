@@ -97,9 +97,20 @@ function parseBlock(block: string): TailorEvent | null {
   }
 }
 
+/** The first message in a DRF field-error body or value: a string, a list of them, or nested per-item errors. */
+function firstMessage(value: unknown): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  const values = Array.isArray(value) ? value : value && typeof value === "object" ? Object.values(value) : [];
+  for (const v of values) {
+    const message = firstMessage(v);
+    if (message) return message;
+  }
+  return null;
+}
+
 /** A non-2xx response before the stream opened, as an error event. */
-async function errorEvent(res: Response): Promise<TailorEvent> {
-  type Body = { code?: string; detail?: string; ai_usage?: TailorUsageLimit["ai_usage"] };
+async function errorEvent(res: Response, req: TailorRunRequest): Promise<TailorEvent> {
+  type Body = { code?: string; detail?: string; ai_usage?: TailorUsageLimit["ai_usage"]; answers?: unknown };
   const body: Body | null = await res.json().catch(() => null);
   if (body && typeof body === "object") {
     if (res.status === 429 && !body.code && body.ai_usage) {
@@ -112,6 +123,10 @@ async function errorEvent(res: Response): Promise<TailorEvent> {
       if (res.headers.get("Retry-After") && Number.isFinite(retryAfter)) event.retryAfter = retryAfter;
       return event;
     }
+    // Answers the server won't take (already answered differently, an unknown question) come as field errors with
+    // no `detail`: say what the server said, under a code the page knows.
+    const message = req.kind === "answers" && res.status === 400 ? (firstMessage(body.answers) ?? firstMessage(body)) : null;
+    if (message) return { type: "error", code: "invalid_answers", detail: message };
   }
   return { type: "error", code: `http_${res.status}`, detail: res.status === 504 ? TIMEOUT_MESSAGE : FALLBACK };
 }
@@ -142,7 +157,7 @@ async function open(
       }
     }
 
-    if (!res.ok || !res.body) return { event: await errorEvent(res) };
+    if (!res.ok || !res.body) return { event: await errorEvent(res, req) };
     return { res };
   } catch (err) {
     if (isAbort(err) || signal.aborted) return null;

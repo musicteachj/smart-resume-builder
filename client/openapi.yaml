@@ -2353,6 +2353,24 @@ components:
       description: |-
         * `untraceable` - untraceable
         * `conflict` - conflict
+    TailorFixed:
+      type: object
+      properties:
+        claim:
+          type: string
+          description: The claim as the fact-check flagged it, before the answer.
+        question:
+          type: string
+          description: The question the person answered.
+        question_id:
+          type: string
+        topic:
+          type: string
+      required:
+      - claim
+      - question
+      - question_id
+      - topic
     TailorLimitError:
       oneOf:
       - $ref: '#/components/schemas/TailorError'
@@ -2433,6 +2451,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TailorFinding'
+        fixed:
+          type: array
+          items:
+            $ref: '#/components/schemas/TailorFixed'
+          description: Conflicts the person settled by answering a question (not declined),
+            every pause of the run. A claim that is also in `removed` was taken out
+            after all.
         score_before_removal:
           type: boolean
           default: false

@@ -15,6 +15,7 @@ import type {
   TailorAnswer,
   TailorError,
   TailorFinding,
+  TailorFixed,
   TailorQuestion,
   TailorQuestionsEventData,
   TailorResult,
@@ -300,16 +301,28 @@ function resultFor(bank: BankEntry[], score: number): TailorResult {
     },
     removed: [REMOVED_CLAIM],
     match_score: score,
+    // As the real server leaves them: `findings` are the last fact-check's. After the last rewrite it removes what it
+    // flags without asking, so no finding has a `question_id` (the model's `question` text may still be there, or
+    // null as here). `fixed` lists the conflict questions an answer settled earlier in the run. The mock skips that
+    // conflict pause itself; only the result's shape matters here.
     findings: [
       {
-        claim: FIXED_CLAIM,
+        claim: REMOVED_CLAIM,
         problem: "untraceable",
         entry_id: null,
-        question: "Have you used Terraform?",
-        question_id: GAP_QUESTION_ID,
-        topic: "Terraform",
+        question: null,
+        question_id: null,
+        topic: null,
         declined: false,
       } satisfies TailorFinding,
+    ],
+    fixed: [
+      {
+        claim: FIXED_CLAIM,
+        question: "Did you write the Terraform modules for staging, or for production too?",
+        question_id: "c1-1",
+        topic: "wrote terraform modules for staging", // graph._topic(FIXED_CLAIM): lowercase, cut at a word to 40
+      } satisfies TailorFixed,
     ],
   };
 }

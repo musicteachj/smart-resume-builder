@@ -1155,3 +1155,81 @@ def test_stretch_from_each_finished_node():
     assert stretch.stretch_from(_snapshot((), done=("finish",), rewrites=2)) == ()
     with pytest.raises(ValueError):
         stretch.stretch_from(_snapshot((), done=("rewrite", "score")))
+
+
+# --- PR #82 review: when the claims were removed, and the conflicts an answer fixed ------------------------------
+
+def test_finish_records_a_removal_after_the_score(monkeypatch):
+    """The score saw the claims only when `finish` removed them (a good-enough first draft)."""
+    Calls(monkeypatch, findings=[[_finding("Led a team of 9.")]],
+          drafts=[_draft(bullets=["Built billing APIs in Python.", "Led a team of 9."])])
+    out = _start(_graph(), _config())
+    assert out["removed"] == ["Led a team of 9."] and out["removed_after_score"] is True
+
+
+def test_a_removal_after_the_last_rewrite_comes_before_the_score(monkeypatch):
+    """After the last rewrite, `fact_check` removes the claims and `score` grades the draft without them."""
+    fake = Calls(monkeypatch, findings=[[], [_finding("Cut deploy time from 40 to 12 minutes.")]], scores=[BAD, BAD])
+    out = _start(_graph(), _config())
+    assert out["removed"] == ["Cut deploy time from 40 to 12 minutes."] and out["removed_after_score"] is False
+    scored = [b["text"] for r in fake.seen("score", 1)["draft"]["roles"] for b in r["bullets"]]
+    assert "Cut deploy time from 40 to 12 minutes." not in scored
+
+
+def test_nothing_removed_records_no_removal_after_the_score(monkeypatch):
+    Calls(monkeypatch)
+    out = _start(_graph(), _config())
+    assert out["removed"] == [] and out["removed_after_score"] is False
+
+
+def test_an_answered_conflict_question_is_kept_as_fixed(monkeypatch):
+    """The last fact-check replaces `findings`, so the conflicts an answer settled are kept apart, in `fixed`."""
+    claim = "Cut deploy time from 40 to 12 minutes."
+    Calls(monkeypatch, findings=[[_finding(claim, "conflict", FACT, "Was it 12 minutes or 15?")], []])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    (question,) = out["__interrupt__"][0].value["questions"]
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": []}), config)
+    assert out["findings"] == []  # the last fact-check found nothing: the question_id is gone from here
+    assert out["fixed"] == [{"claim": claim, "question": "Was it 12 minutes or 15?", "question_id": question["id"],
+                             "topic": question["topic"]}]
+
+
+def test_a_declined_conflict_question_is_not_fixed(monkeypatch):
+    claim = "Cut deploy time from 40 to 12 minutes."
+    Calls(monkeypatch, findings=[[_finding(claim, "conflict", FACT, "Was it 12 minutes or 15?")], []])
+    app, config = _graph(), _config()
+    out = _start(app, config)
+    (question,) = out["__interrupt__"][0].value["questions"]
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": [question["id"]]}),
+                     config)
+    assert out["fixed"] == []
+
+
+def test_an_answered_gap_question_is_not_a_fixed_claim(monkeypatch):
+    Calls(monkeypatch, questions=[_question("terraform")])
+    app, config = _graph(), _config()
+    _start(app, config)
+    out = app.invoke(Command(resume={"entries": _bank(), "declined_topics": [], "declined_ids": []}), config)
+    assert out["fixed"] == []
+
+
+def test_fixed_from_an_old_checkpoint_starts_empty_and_adds_up(monkeypatch):
+    """A run checkpointed before `fixed` existed has no such key: `ask` starts from none and adds the new ones."""
+    claim = "Built billing APIs in Python."
+    finding = {**_finding(claim, "conflict", ROLE, "Which billing system?"), "question_id": "c1-1",
+               "topic": "built billing apis in python."}
+    question = {"id": "c1-1", "kind": "conflict", "topic": finding["topic"], "entry_id": ROLE,
+                "text": "Which billing system?"}
+    earlier = {"claim": "Python", "question": "Which version?", "question_id": "c0-1", "topic": "python"}
+
+    def ask_with(state):
+        monkeypatch.setattr(graph, "interrupt", lambda value: {"entries": _bank(), "declined_ids": []})
+        return graph.ask(state)
+
+    old = {"entries": _bank(), "questions": [question], "findings": [finding]}  # no "fixed" key
+    assert ask_with(old)["fixed"] == [{"claim": claim, "question": "Which billing system?", "question_id": "c1-1",
+                                       "topic": finding["topic"]}]
+    again = ask_with({**old, "fixed": [earlier]})["fixed"]
+    assert [f["question_id"] for f in again] == ["c0-1", "c1-1"]
+    assert [f["question_id"] for f in ask_with({**old, "fixed": again})["fixed"]] == ["c0-1", "c1-1"]  # once each

@@ -86,11 +86,23 @@ class TailorFindingSerializer(serializers.Serializer):
     declined = serializers.BooleanField(required=False, default=False)
 
 
+class TailorFixedSerializer(serializers.Serializer):
+    claim = serializers.CharField(help_text="The claim as the fact-check flagged it, before the answer.")
+    question = serializers.CharField(allow_blank=True, help_text="The question the person answered.")
+    question_id = serializers.CharField()
+    topic = serializers.CharField(allow_blank=True)
+
+
 class TailorResultSerializer(serializers.Serializer):
     draft = TailorDraftSerializer()
     removed = serializers.ListField(child=serializers.CharField(), help_text="Claims removed: no entry supports them.")
     match_score = serializers.IntegerField(allow_null=True)
     findings = TailorFindingSerializer(many=True)
+    fixed = TailorFixedSerializer(
+        many=True, required=False, default=list,
+        help_text="Conflicts the person settled by answering a question (not declined), every pause of the run. A "
+                  "claim that is also in `removed` was taken out after all.",
+    )
     score_before_removal = serializers.BooleanField(
         required=False, default=False, help_text="True when the score was given to a draft that still had the "
                                                  "removed claims.",

@@ -1333,3 +1333,71 @@ def test_the_run_detail_says_whether_a_stream_still_holds_the_run(api, user, res
     assert (body["status"], body["live"]) == ("running", True)
     TailorRun.objects.filter(pk=run_id).update(lease_until=timezone.now() - timedelta(seconds=1))
     assert api.get(f"{URL}/{run_id}").json()["live"] is False  # a dead worker's lease: continue can take it
+
+
+# --- PR #82 review: the conflicts an answer fixed reach the result ------------------------------------------
+
+def _conflict_pause(client, owner, resume, model):
+    """A run whose first fact-check flags its one bullet as a conflict and asks about it: paused on that question."""
+    conflict = _sonnet({"findings": [{"ref": "", "claim": "Built billing APIs in Python.", "problem": "conflict",
+                                      "entry_id": "", "question": "Which language were the billing APIs in?"}]})
+    model.script += [_select(owner), _gaps(), _rewrite(owner), conflict]
+    events = _events(_start(client, resume))
+    assert _names(events)[-1] == "questions"
+    (question,) = events[-1][1]["questions"]
+    assert question["kind"] == "conflict"
+    return events[0][1]["run_id"], question
+
+
+def test_an_answered_conflict_question_is_listed_as_fixed_in_the_result(api, user, resume, model):
+    run_id, question = _conflict_pause(api, user, resume, model)
+    model.script += [_rewrite(user), FACT_OK, SCORE_OK]
+    events = _events(_answers(api, run_id, [{"question_id": question["id"], "has_experience": True,
+                                             "text": "They were in Python and some Go."}]))
+    assert _names(events)[-1] == "result"
+    result = events[-1][1]["result"]
+    assert result["findings"] == []  # the final fact-check found nothing
+    assert result["fixed"] == [{"claim": "Built billing APIs in Python.",
+                                "question": "Which language were the billing APIs in?",
+                                "question_id": question["id"], "topic": question["topic"]}]
+    assert api.get(f"{URL}/{run_id}").json()["result"]["fixed"] == result["fixed"]
+
+
+def test_a_declined_conflict_question_is_not_listed_as_fixed(api, user, resume, model):
+    run_id, question = _conflict_pause(api, user, resume, model)
+    model.script += [_rewrite(user), FACT_OK, SCORE_OK]
+    events = _events(_answers(api, run_id, [{"question_id": question["id"], "has_experience": False, "text": ""}]))
+    assert _names(events)[-1] == "result"
+    assert events[-1][1]["result"]["fixed"] == []
+
+
+def test_a_result_saved_before_fixed_existed_reads_with_none(api, user, resume, model):
+    model.script += [_select(user), _gaps(), _rewrite(user), FACT_OK, SCORE_OK]
+    run_id = _events(_start(api, resume))[0][1]["run_id"]
+    run = TailorRun.objects.get(pk=run_id)
+    run.result.pop("fixed")
+    run.save(update_fields=["result"])
+    assert api.get(f"{URL}/{run_id}").json()["result"]["fixed"] == []
+
+
+def test_answers_already_saved_are_a_field_error_and_continue_resumes_with_them(guest, guest_setup, model, settings):
+    """PR #82 review: answers saved by a request that was then refused are kept. Sending different ones is a field
+    error under `answers` (no `detail`); continue resumes the run with the saved answers."""
+    client, resume = guest_setup
+    run_id, (question,) = _paused(client, guest, resume, model)
+    _spend(guest, _cap() - stretch.smallest_micros(_graph_state(run_id)))
+    saved = [{"question_id": question["id"], "has_experience": True, "text": "Two years of Terraform."}]
+    assert _answers(client, run_id, saved).status_code == 429
+    settings.AI_VISITOR_BUDGET_USD = Decimal("100")  # room again
+
+    response = _answers(client, run_id, [{**saved[0], "text": "Three years of Terraform."}])
+    assert response.status_code == 400
+    body = response.json()
+    assert "detail" not in body
+    # A plain string here (raised outside the serializer); the serializer's own errors come as lists.
+    assert body["answers"] == runs.ANSWERS_SAVED and question["id"] not in body["answers"]
+
+    model.script += [_rewrite(guest), FACT_OK, SCORE_OK]
+    events = _events(_continue(client, run_id))
+    assert _steps(events) == ["ask", "rewrite", "fact_check", "score", "finish"] and _names(events)[-1] == "result"
+    assert BankEntry.objects.get(user=guest, kind="fact", source="answer").detail == "Two years of Terraform."

@@ -17,7 +17,9 @@ the id of every question they declined, and the id of every bank entry the perso
     conflict  not settled: an `answer_notes` line says the bank stands, so correct or drop the claim
 
 Only `declined_topics` feeds the "never claim it" rule. `ask` refreshes `entries`, records the declines and the
-answer ids, and clears `questions`; the next node is always `rewrite`. On resume LangGraph runs `ask` again from its
+answer ids, adds each answered (not declined) conflict question to `fixed` (the claim, the question, its id and topic;
+kept across pauses, since the next fact-check replaces `findings`), and clears `questions`; the next node is always
+`rewrite`. On resume LangGraph runs `ask` again from its
 start, so nothing before the `interrupt` call has a side effect.
 
 The bank cap. Every call sees at most TAILOR_BANK_MAX_CHARS of bank (`calls._bounded`): each call cuts what it is
@@ -29,7 +31,8 @@ send (`stretch.input_bound`), so its price holds whatever the graph chooses.
 The rewrite loop. At most MAX_REWRITES rewrites per run. Fact-check questions pause the run only before the last
 rewrite; after it, every flagged claim is removed from the draft (never rewritten) and listed in `removed`. If the
 score calls the first draft good enough while the fact-check still flagged claims, `finish` removes them the same
-way, so no run ends with a claim the bank doesn't support.
+way, so no run ends with a claim the bank doesn't support. Only that removal comes after the score, so `finish` records
+it in `removed_after_score` (the run layer's `score_before_removal`); a removal after the last rewrite comes before it.
 
 Step summaries. Every node writes `last_step = {"step": <node name>, "summary": <one plain-English line>}` into the
 state, so the run layer can stream "step finished" from each update. Summaries hold counts only: never posting,
@@ -85,6 +88,8 @@ class TailorState(TypedDict, total=False):
     # "topic", "declined"}; question_id and topic are set when that finding's question was put to the person, and
     # declined when the person declined it
     removed: list[str]  # claims taken out of the draft because the bank doesn't support them
+    removed_after_score: bool  # set by `finish`: True when it removed claims, so the score saw a draft that had them
+    fixed: list[dict]  # answered conflict questions, every pause so far: {"claim", "question", "question_id", "topic"}
     rewrites: int
     match_score: int | None
     good_enough: bool
@@ -109,6 +114,8 @@ def initial_state(posting: str, entries: list[dict], *, visitor_id: int | None) 
         "draft": None,
         "findings": [],
         "removed": [],
+        "removed_after_score": False,
+        "fixed": [],
         "rewrites": 0,
         "match_score": None,
         "good_enough": False,
@@ -337,9 +344,29 @@ def ask(state: TailorState) -> dict:
     for topic in topics:
         if topic and topic not in declined and topic not in not_gaps:
             declined.append(topic)
+    fixed = _fixed(state, questions, findings, {q.get("id") for q in skipped})
     summary = f"Got answers to {len(questions) - len(skipped)} of {_plural(len(questions), 'question')}"
     return {"entries": entries, "answer_ids": answer_ids, "declined_topics": declined, "answer_notes": notes,
-            "findings": findings, "questions": [], "last_step": _step("ask", summary)}
+            "findings": findings, "fixed": fixed, "questions": [], "last_step": _step("ask", summary)}
+
+
+def _fixed(state: TailorState, questions: list[dict], findings: list[dict], skipped_ids: set) -> list[dict]:
+    """`fixed` with this pause's answered conflict questions added (each question once): the claim its finding named,
+    the question asked, its id and topic. The next fact-check replaces `findings`, so this is the only record of them.
+    A checkpoint from before `fixed` existed starts from none."""
+    fixed = [dict(f) for f in state.get("fixed") or [] if isinstance(f, dict)]
+    seen = {f.get("question_id") for f in fixed}
+    for question in questions:
+        qid = question.get("id")
+        if question.get("kind") != "conflict" or qid in skipped_ids or qid in seen:
+            continue
+        finding = next((f for f in findings if f.get("question_id") == qid), None)
+        claim = _norm(finding.get("claim")) if finding else ""
+        if claim:
+            fixed.append({"claim": claim, "question": _norm(question.get("text")), "question_id": qid,
+                          "topic": _norm(question.get("topic"))})
+            seen.add(qid)
+    return fixed
 
 
 def rewrite(state: TailorState) -> dict:
@@ -401,11 +428,12 @@ def score(state: TailorState) -> dict:
 
 def finish(state: TailorState) -> dict:
     rewrites = state.get("rewrites") or 0
-    update: dict = {}
+    update: dict = {"removed_after_score": False}
     if rewrites < MAX_REWRITES and state.get("findings"):
         # The first draft was good enough, but the fact-check flagged claims in it: they go, as after a last rewrite.
+        # The score was given to the draft before this, so the run layer says it was scored with them.
         draft, removed = remove_claims(state.get("draft"), state["findings"])
-        update = {"draft": draft, "removed": removed}
+        update = {"draft": draft, "removed": removed, "removed_after_score": bool(removed)}
     removed = update.get("removed", state.get("removed") or [])
     summary = f"Finished after {_plural(rewrites, 'rewrite')}"
     if removed:

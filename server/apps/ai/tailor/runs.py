@@ -111,6 +111,7 @@ from apps.resumes.serializers import MONTH_RE, ResumeContentSerializer, WorkExpe
 
 from ..models import TailorRun
 from . import calls, checkpoints, stretch
+from .graph import MAX_REWRITES
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,11 @@ logger = logging.getLogger(__name__)
 # dead worker's run is free to pick up again within four minutes.
 LEASE_SECONDS = 240
 ANSWER_MAX = 500
+# `apply_answers`' 400s. The page shows them as they are (with Continue), so they name no internal question id.
+ANSWERS_UNKNOWN = "These answers don't match the questions this run is asking. Continue shows its questions again."
+ANSWER_LENGTH = f"Each answer must be 1 to {ANSWER_MAX} characters. Continue shows the questions again."
+ANSWERS_SAVED = ("You already answered these questions, and those answers are in your experience bank. Continue "
+                 "picks up with them.")
 JOB_TITLE_MAX = 150
 FALLBACK_JOB_TITLE = "Job posting"
 RESUME_TITLE_MAX = Resume._meta.get_field("title").max_length
@@ -325,7 +331,7 @@ def apply_answers(run: TailorRun, snapshot, answers: list[Answer]) -> dict:
         for answer in answers:
             qid = str(answer.get("question_id", ""))
             if qid not in pending:
-                raise serializers.ValidationError({"answers": f"Unknown question: {qid}."})
+                raise serializers.ValidationError({"answers": ANSWERS_UNKNOWN})
             by_question[qid] = answer
 
         new: list[tuple[str, dict, bool, str]] = []  # (question id, question, has experience, text)
@@ -334,15 +340,11 @@ def apply_answers(run: TailorRun, snapshot, answers: list[Answer]) -> dict:
             has_experience = bool(answer and answer.get("has_experience"))
             text = (answer.get("text") or "").strip() if has_experience else ""
             if has_experience and not 1 <= len(text) <= ANSWER_MAX:
-                raise serializers.ValidationError(
-                    {"answers": f"An answer must be 1 to {ANSWER_MAX} characters (question {qid})."}
-                )
+                raise serializers.ValidationError({"answers": ANSWER_LENGTH})
             before = recorded.get(qid)
             if before is not None:
                 if (bool(before.get("has_experience")), before.get("text") or "") != (has_experience, text):
-                    raise serializers.ValidationError(
-                        {"answers": f"Question {qid} was already answered, and its answer is in the bank."}
-                    )
+                    raise serializers.ValidationError({"answers": ANSWERS_SAVED})
                 continue
             new.append((qid, question, has_experience, text))
 
@@ -551,6 +553,25 @@ def _validated(content: dict) -> dict:
     return serializer.validated_data
 
 
+def _removed_after_score(state: dict) -> bool:
+    """Whether the claims were removed after the score. A graph that finished before `finish` recorded it (saved
+    later by continue) has no key: then only `finish` can have removed them, which it does with fewer than
+    MAX_REWRITES rewrites."""
+    if "removed_after_score" in state:
+        return bool(state["removed_after_score"])
+    return (state.get("rewrites") or 0) < MAX_REWRITES
+
+
+def _fixed_items(fixed) -> list[dict]:
+    """The graph's `fixed` (answered conflict questions) as the result lists them, each a dict of four strings
+    (`claim`, `question`, `question_id`, `topic`). A graph from before `fixed` existed has none."""
+    out = []
+    for item in fixed if isinstance(fixed, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("claim"), str) and item["claim"]:
+            out.append({key: str(item.get(key) or "") for key in ("claim", "question", "question_id", "topic")})
+    return out
+
+
 def save_result(run: TailorRun, state: dict) -> Resume:
     """Save the finished draft as a new résumé, once: when the run already has its résumé, that one is returned (the
     run row is locked while checking, so two workers finishing the same run make one résumé).
@@ -560,7 +581,9 @@ def save_result(run: TailorRun, state: dict) -> Resume:
     gone), so no AI text can invent a claim there. Every string built here is clamped to the résumé serializer's
     limits (a skill over its limit is dropped, as `calls.normalize_draft` does, since half a skill is no use), and a
     bank date that isn't YYYY-MM is left blank, so validation can't fail after a paid run. `score_before_removal` is
-    set whenever claims were removed: the score was computed on a draft that still had them.
+    set when `finish` removed claims (the graph's `removed_after_score`): only then was the score computed on a draft
+    that still had them (after the last rewrite, `fact_check` removes them before the score). `fixed` lists the
+    conflict questions the person answered (`_fixed_items`).
 
     The guest caps are checked again (`check_guest_write(user, adding_resume=True, except_run=run.pk)`: the run's
     own row and checkpoints don't count) just before the résumé is created, under the run's row lock, and raise
@@ -633,7 +656,8 @@ def save_result(run: TailorRun, state: dict) -> Resume:
             "removed": removed,
             "match_score": state.get("match_score"),
             "findings": state.get("findings") or [],
-            **({"score_before_removal": True} if removed else {}),
+            "fixed": _fixed_items(state.get("fixed")),
+            **({"score_before_removal": True} if removed and _removed_after_score(state) else {}),
         }
         run.result_resume = resume
         run.save(update_fields=["result", "result_resume", "updated_at"])

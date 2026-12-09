@@ -196,6 +196,25 @@ describe("streamTailorRun", () => {
     expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ ai_usage: usage }));
   });
 
+  const SAVED =
+    "You already answered these questions, and those answers are in your experience bank. Continue picks up with them.";
+  it.each([
+    ["a plain string", { answers: SAVED }, SAVED],
+    ["a list", { answers: ["Each question can be answered once."] }, "Each question can be answered once."],
+    ["a nested item", { answers: [{}, { text: ["Ensure this field has no more than 500 characters."] }] }, "Ensure this field has no more than 500 characters."],
+  ])("turns an answers field error (%s) into invalid_answers with its first message", async (_shape, body, detail) => {
+    fetchMock.mockResolvedValue(jsonResponse(body, 400));
+    expect(await collect({ kind: "answers", runId: "abc", answers: [] })).toEqual([
+      { type: "error", code: "invalid_answers", detail },
+    ]);
+  });
+
+  it("keeps the fallback for a field error on a request that isn't answers", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ job_description: ["This field may not be blank."] }, 400));
+    const [e] = await collect(START);
+    expect(e).toMatchObject({ type: "error", code: "http_400", detail: expect.stringContaining("Something went wrong") });
+  });
+
   it("turns a non-JSON error body into an http_<status> error", async () => {
     fetchMock.mockResolvedValue(new Response("<html>bad</html>", { status: 502 }));
     const [e] = await collect(START);
