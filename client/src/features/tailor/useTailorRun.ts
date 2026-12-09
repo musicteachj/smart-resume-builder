@@ -108,7 +108,7 @@ export const POLL_GIVE_UP_MS = 5 * 60 * 1000;
  * Budget refusals (`apps/ai/refusals.py`) that stop a started run without ending it: the server releases it paused,
  * so Continue is free. `ai_provider_limit` is not one of them (see `onEvent`): the server releases that run failed.
  */
-const PAUSED_BY_REFUSAL = new Set(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_busy"]);
+const PAUSED_BY_REFUSAL = new Set(["ai_daily_used", "ai_off", "ai_visitor_used", "ai_run_too_large", "ai_busy"]);
 
 const LOAD_FAILED = "We couldn't load your last tailoring run. Continue it, or start over.";
 

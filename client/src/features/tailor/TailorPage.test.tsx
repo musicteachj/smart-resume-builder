@@ -452,6 +452,34 @@ describe("TailorPage", () => {
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });
 
+  it("shows the server's copy on the start view when a run is too large for what's left of the allowance", async () => {
+    const detail =
+      "This run is larger than what's left of your demo's live AI allowance. A shorter job posting or a smaller " +
+      "experience bank may fit.";
+    renderPage();
+    await userEvent.type(screen.getByRole("textbox", { name: "Job posting" }), "A posting.");
+    await userEvent.click(screen.getByRole("button", { name: "Start tailoring" }));
+    act(() => emit({ type: "error", code: "ai_run_too_large", detail }));
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("textbox", { name: "Job posting" })).toHaveValue("A posting.");
+    expect(screen.getByRole("button", { name: "Start tailoring" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
+
+  it("doesn't offer Continue when the answers are refused as too large for what's left", async () => {
+    const detail = "This run is larger than what's left of your demo's live AI allowance.";
+    await startRun();
+    act(() => emit({ type: "questions", questions: [GAP] }));
+    await userEvent.click(screen.getByRole("radio", { name: "No, I haven't" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue tailoring" }));
+    act(() => emit({ type: "error", code: "ai_run_too_large", detail }));
+    expect(screen.getByRole("heading", { level: 1, name: "This run stopped" })).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
+    const main = within(screen.getByRole("main"));
+    expect(main.queryByRole("button", { name: /Continue/ })).not.toBeInTheDocument();
+    expect(main.getByRole("link", { name: "Back to the editor" })).toHaveClass("bg-accent");
+  });
+
   it.each([
     ["questions_changed", "These answers don't match the questions this run is asking. Reload the run to see them."],
     ["run_not_paused", "This run isn't waiting for answers."],
@@ -616,7 +644,7 @@ describe("TailorPage", () => {
     expect(screen.getByLabelText("Upload a PDF or DOCX of the posting").closest("label")).toHaveClass("relative");
   });
 
-  it.each(["ai_visitor_used", "ai_off"])(
+  it.each(["ai_visitor_used", "ai_run_too_large", "ai_off"])(
     "doesn't offer Continue when a refusal (%s) can't pass for this visitor: the editor is the primary way on",
     async (code) => {
       await startRun();

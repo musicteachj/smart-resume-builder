@@ -46,17 +46,41 @@ Plain environment variables:
 | `DEMO_STARTS_PER_HOUR` | `5` |
 | `DEMO_STARTS_PER_DAY` | `3` |
 
-Demo starts are counted per IP. Each guest can hold up to `AI_VISITOR_BUDGET_USD` ($0.60). A tailoring run reserves
-its worst case before it starts, and the guest's spend plus that hold must fit under the cap: about $0.38 to $0.44
-with the seeded bank (2,000- to 8,000-character posting), $0.46 to $0.52 with a bank at the 12,000-character cap, and
-up to $0.55 for a bank well past it (`server/apps/ai/tailor/runs.py`). A run settles to its real cost (about $0.02
-to $0.05), so a guest on the seeded bank has room for several runs; with a bank at or past the cap and a long
-posting, about one or two. Worst-case holds per IP are `DEMO_STARTS_PER_DAY` x $0.60 = $1.80 a day (James's choice,
-2026-12-08), more than a day's paced allowance (about $1 at a $10 budget), while real spend stays far lower and the
-monthly budget bounds the total. The day's room is a second limit: late in a month the day's allowance can fall to
-`AI_DAILY_FLOOR_USD` ($0.50), and then a run held at more than that (a large bank with a long posting) is refused
-as "today's budget is used up" even for a fresh guest. `DEMO_STARTS_PER_HOUR` (5) never binds while the day allows 3.
-Lower the starts if one network keeps using up the day; raise them if a shared office network runs out.
+Demo starts are counted per IP (IPv4 per address, IPv6 per /64). `DEMO_STARTS_PER_DAY` (3) counts successful starts
+only: a failed bot check, a full demo, or a bad request does not use one up, and a network already at 3 is refused
+before the bot check is called. `DEMO_STARTS_PER_HOUR` (5) counts every attempt, refused or not, as the burst guard.
+That early check is a cheap pre-filter. The binding check runs again inside the transaction that creates the guest,
+under a per-network lock, and records the start in that same transaction: concurrent starts from one network cannot
+pass 3 (a raced loser is refused with the same "too many demos" answer after its bot check), and a start that fails
+after that point records nothing.
+
+Each guest can spend up to `AI_VISITOR_BUDGET_USD` ($0.60). A tailoring run is preflighted, not reserved: before a
+stretch starts (the start, the answers, a continue), the guest's spend plus the stretch's worst case must fit under
+the cap. That worst case is about $0.38 to $0.44 with the seeded bank (2,000- to 8,000-character posting), $0.46 to
+$0.52 with a bank at the 12,000-character cap, and up to $0.55 for a bank well past it (`server/apps/ai/tailor/runs.py`).
+Nothing is held across the run: each step reserves only its own call in `service._call` and settles it before the
+next, so there are no standing per-run holds. A run settles to its real cost (about $0.02 to $0.05), so a guest on
+the seeded bank has room for several runs; with a bank at or past the cap and a long posting, about one or two.
+
+Input is priced by UTF-8 bytes, so a bank or posting in a non-Latin script costs more than the same length in English:
+twice as much for 2-byte scripts (Cyrillic, Greek), three times for 3-byte ones (most CJK), and four times for 4-byte
+characters (emoji, rarer CJK). Such a run's worst case can pass $0.60, from about $0.68 to $1.41 for 2- and 3-byte
+text and about $1.81 when the bank and posting are all 4-byte characters, so it may be refused before it starts, even
+for a fresh guest. That refusal is `ai_run_too_large` ("This run is larger than
+what's left of your demo's live AI allowance. A shorter job posting or a smaller experience bank may fit."), the same
+answer a large English run gets after a guest has spent some of the allowance on other features. "You've used this
+demo's live AI allowance" (`ai_visitor_used`) is reserved for a guest who could not fit even a run with an empty bank
+and posting. Both are judged on the guest's spend without their own AI calls still in flight: a run that would fit
+once such a call settles is told to wait (`ai_busy`).
+
+Accepted risk (James's decision, 2026-12-08): the $0.60 is real money, not only a ceiling on holds. One guest can
+spend all of it on imports, cover letters, and ATS checks, so two guests from one network can use up a day's paced
+allowance (about $1 early in a $10 month) for everyone. Turnstile, 3 successful starts per network a day, and the
+monthly budget bound it; a per-IP dollar cap in the ledger stays on the open list (CLAUDE.md, "Future hardening").
+The day's room is a second limit: late in a month the day's allowance can fall to `AI_DAILY_FLOOR_USD` ($0.50), and
+then a run whose worst case is more than that (a large bank with a long posting) is refused as "today's budget is
+used up" even for a fresh guest. Lower the starts if one network keeps using up the day; raise them if a shared
+office network runs out.
 
 Leave `DEBUG`, `DJANGO_ADMIN_ENABLED`, and `SECURE_SSL_REDIRECT` unset. Proxy trust is `NUM_PROXIES = 1` in
 `settings.py`, with no environment variable.
@@ -151,6 +175,14 @@ deploy's smoke test failed", which rolls back by hand.
   the 1.1.0 account delete or end-demo, and a resume `DELETE`) answers 500 until the old copy drains. Open 1.1.0 tabs
   also get a 404 from the old tailor modal (`/api/ai/tailor-jd` is gone) until they are reloaded.
 
+## Release tags
+
+Each release is tagged on `main` (an annotated `vX.Y.Z` tag, as `v1.0.0` was) once its deploy and smoke checks pass.
+The remote has tags only up to `v1.0.0`, so the CHANGELOG's `[1.1.0]` and `[1.2.0]` compare links answer 404 until
+both exist. When `v1.2.0` is tagged (on the 1.2.0 release merge), also tag `v1.1.0` at the 1.1.0 release merge on
+`main`: `a14dc53e3d69a8262f41732ad9f9f75ad0283078` ("Merge pull request #64 from musicteachj/dev", 2026-12-05, whose
+`package.json` says 1.1.0). For example, `git tag -a v1.1.0 a14dc53 -m "1.1.0"`, then push both tags.
+
 ## WAF expensive-paths rule
 
 Rate-limit `/api/ai/*` and `POST /api/demo/start`. The app's own start limits key IPv4 per address and IPv6 per /64.
@@ -178,8 +210,11 @@ unless every `ALLOWED_HOSTS` entry is `localhost` or `127.0.0.1`.
 
 Redeploy the previous image. Migrations are additive, so the previous image reads the migrated schema, but 1.1.0 cannot
 delete users or resumes that own 1.2.0 rows (the foreign keys have no database cascade), so after rolling back
-from 1.2.0 to 1.1.0 clear those rows first, as the `resumeiq` role, or the hourly cleanup, account delete, and resume
-delete fail. This discards every experience bank entry and tailoring run (tailored resumes already saved stay):
+from 1.2.0 to 1.1.0 clear those rows, as the `resumeiq` role, or the hourly cleanup, account delete, and resume
+delete fail. Run the statements only after the rollback deployment has settled with no 1.2.0 task left (every
+running task on the 1.1.0 task definition): during the overlap a demo start on a 1.2.0 task still seeds bank rows. If
+rows appeared after you ran them (check `SELECT COUNT(*) FROM bank_bankentry;`), run them again. This discards every
+experience bank entry and tailoring run (tailored resumes already saved stay):
 
 ```sql
 DELETE FROM checkpoint_writes;

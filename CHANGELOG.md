@@ -80,8 +80,23 @@ walkthrough fixes that came with it make the interface say "resume" everywhere.
   guest starts from the sample posting, and a bank with nothing from this resume offers "Start fresh from this
   resume". Below 1024px the rail becomes a "Step N of 6" header with an "All steps" list.
 - Production settings: the per-guest AI budget goes from $0.15 to $0.60 (`AI_VISITOR_BUDGET_USD`, also the new
-  `settings.py` default) and demo starts per IP go from 10 to 3 a day (`DEMO_STARTS_PER_DAY`), so one run's worst-case
-  hold fits at any bank size and a shared network gets 3 guests a day.
+  `settings.py` default) and demo starts per IP go from 10 to 3 a day (`DEMO_STARTS_PER_DAY`). A tailoring run is
+  preflighted, not held: the guest's spend plus the next stretch's worst case must fit under the cap, and each step
+  reserves only its own call. An English run fits for a fresh guest at any bank size; one with a non-Latin bank or
+  posting (priced by UTF-8 bytes, two to four times as much) may not. The $0.60 is real spend, so two guests from
+  one network can use up a day's paced allowance; Turnstile, the start limit, and the monthly budget bound it, and a
+  per-IP dollar cap stays open (`docs/DEPLOYMENT.md`).
+- The daily demo start limit counts successful starts only: a failed bot check, a full demo, or a bad request no
+  longer uses one of a network's 3 starts a day, and a network at the limit is still refused before the bot check.
+  The hourly limit (5) still counts every attempt. The binding check runs again under a per-network lock inside the
+  transaction that creates the guest and records the start there, so concurrent starts cannot pass the limit and a
+  start that fails after creating the guest is not counted.
+- A tailoring run refused on the guest's allowance while a smaller run would still fit now answers 429
+  `ai_run_too_large` ("This run is larger than what's left of your demo's live AI allowance. A shorter job posting or
+  a smaller experience bank may fit.") at the start, the answers, and a continue. "You've used this demo's live AI
+  allowance" (`ai_visitor_used`) now means even a run with an empty bank and posting would not fit. A run that would
+  fit once the guest's own AI call still in flight settles answers `ai_busy` instead. The tailoring page treats
+  `ai_run_too_large` like `ai_visitor_used`: no Continue, and "Back to the editor" as the main action.
 - `deploy/smoke.sh` has a fifth check: an unauthenticated `GET /api/ai/tailor-runs/<zero uuid>` answers 401.
 - New dependencies: `langgraph` and `langgraph-checkpoint-postgres`. The setup task's migrate creates the checkpoint
   tables.

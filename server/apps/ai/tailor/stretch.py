@@ -186,6 +186,16 @@ def preflight_micros(snapshot, bank: list[dict], posting: str, *, answer_ids: Se
     return cost_of(planned, bound)
 
 
+def smallest_micros(snapshot) -> int:
+    """The stretch `preflight_micros` prices from `snapshot`, priced the same way with an empty bank and an empty
+    posting: the least a run standing where this one stands could need. A guest whose spend plus this passes their
+    cap can't run this stretch at any size (their allowance is used); one under it was refused only for the size of
+    the bank or the posting. Input is priced by UTF-8 bytes, so a bank or posting in a non-Latin script costs two to
+    three times as much as the same length in English."""
+    planned = stretch_from(snapshot)
+    return cost_of(planned, input_bound([], "")) if planned else 0
+
+
 def _json_size(text: str) -> int:
     """The bytes `text` takes inside the JSON body `pricing.input_token_bound` measures (escapes included)."""
     return len(json.dumps(text, ensure_ascii=False).encode()) - 2

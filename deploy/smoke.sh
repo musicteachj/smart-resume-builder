@@ -10,8 +10,8 @@
 # registers), and the load balancer answers 503 at once until then, so a count of tries would run out
 # in under a minute. Each later check has SMOKE_SECONDS (30) of its own, so one transient error after
 # the target is healthy does not fail a healthy deploy. Each request gives up after 10 seconds, so the
-# worst case is about 181 + 10 + 2 x (31 + 10) = 273 seconds, under 5 minutes (a window, the extra second
-# SECONDS needs, and a last request). A check that runs out of time exits 1 at once, naming it, without
+# worst case, with the first check and four later ones, is about 181 + 10 + 4 x (31 + 10) = 355 seconds, about
+# 6 minutes (a window, the extra second SECONDS needs, and a last request). A check that runs out of time exits 1 at once, naming it, without
 # running the checks after it.
 #
 # Each app repository supplies its own smoke.sh, with its own host and checks: deploy.sh only calls

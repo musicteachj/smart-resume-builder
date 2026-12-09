@@ -126,6 +126,11 @@ class DemoStartView(APIView):
             return start_refusal("bot_check_failed")
 
         with transaction.atomic():
+            # The authoritative day check, under this network's lock: the start is recorded in this transaction, so it
+            # counts exactly when the guest commits (a failure below rolls both back).
+            wait = DemoStartDayThrottle().claim(request)
+            if wait is not None:
+                return start_refusal("demo_rate_limited", headers={"Retry-After": str(max(1, math.ceil(wait)))})
             guest = User.objects.create_user(
                 email=f"guest-{uuid4().hex}@demo.invalid",
                 name="Demo guest",
