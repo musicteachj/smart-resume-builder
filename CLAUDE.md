@@ -148,7 +148,8 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
 - Deferred from the 2026-10-18 pre-deploy review: email verification, a per-user résumé cap (tailor suggestions are
   normalized on the server since `1.1.0`).
 - From the 2026-12-05 review: a per-IP dollar cap in the AI ledger (today one IP is held to `DEMO_STARTS_PER_DAY`
-  guests), and `portfolio-infra` alarms on target 5xx, latency, and the "Anthropic spend limit reached" log line.
+  guests), and `portfolio-infra` alarms on latency and the "Anthropic spend limit reached" log line (the target 5xx
+  alarm, `resumeiq-target-5xx`, came with portfolio-infra PR #20).
 - James's manual pass: `docs/qa/2026-11-prelaunch-checklist.md` (real Safari print/file picker/trackpad drag,
   VoiceOver, 200% zoom).
 - **Deploy checklist**: moved to `docs/DEPLOYMENT.md` (the environment, one-off migrate and hourly cleanup tasks,
@@ -265,7 +266,8 @@ off in prod, the accessibility audit, and automated WebKit coverage. Still open:
   Postgres checkpoints, SSE `/api/ai/tailor-runs`, per-stretch budget check, 0 of 268 unsupported claims against 33
   of 84 for the old single call in the eval), the `/resumes/:id/tailor` page replacing the tailor modal, demo guests
   with a seeded bank, per-guest budget $0.60 and 3 demo starts per IP per day, and the visual walkthrough fixes. PRs
-  #66, #67, #68, #69, #70, #71, #76, #77, #78, #80. Spec/plan: `docs/superpowers/{specs,plans}/2026-12-06-experience-bank-tailoring*`.
+  #66, #67, #68, #69, #70, #71, #76, #77, #78, #80, #81, #83; release PR #82, deployed 2026-12-10 (`resumeiq-web:3`,
+  tagged `v1.2.0`). Spec/plan: `docs/superpowers/{specs,plans}/2026-12-06-experience-bank-tailoring*`.
 - ⬜ Phase 11 Google OAuth · 12 stretch
 
 Client notes: regenerate the API client with `npm run gen:api` after any backend API change (writes
